@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import paths, pkgmgr
+from . import paths, perms, pkgmgr
 from .templates import TEMPLATES
 
 STATIC = Path(__file__).parent / "static"
@@ -61,10 +61,7 @@ def make_handler(runner, log, token):
             return json.loads(raw) if raw else {}
 
         def _name(self, q):
-            name = (q.get("name") or [""])[0]
-            if not NAME_RE.match(name) or name.startswith("."):
-                raise ValueError("bad file name")
-            return paths.workspace() / name
+            return paths.resolve((q.get("name") or [""])[0])
 
         def _authed(self):
             host_ok = (self.headers.get("Host") or "").split(":")[0] in ("127.0.0.1", "localhost")
@@ -111,14 +108,31 @@ def make_handler(runner, log, token):
             if route == "state":
                 return self._send(200, dict(runner.state))
             if route == "files":
-                files = sorted(p.name for p in paths.workspace().iterdir() if p.is_file())
-                return self._send(200, files)
+                return self._send(200, paths.list_files())
+            if route == "project":
+                if method == "POST":
+                    name = str(self._json().get("name", ""))
+                    target = None
+                    if name:
+                        target = paths.workspace() / name
+                        if name not in paths.list_projects():
+                            raise ValueError("no such project")
+                    runner.stop()  # a running script must not keep using the old project
+                    paths.set_root(target)
+                d = paths.project_info()
+                d["projects"] = paths.list_projects()
+                return self._send(200, d)
             if route == "templates":
                 return self._send(200, list(TEMPLATES))
             if route == "file":
                 p = self._name(q)
                 if method == "GET":
-                    return self._send(200, p.read_text(encoding="utf-8"), "text/plain; charset=utf-8")
+                    try:
+                        text = p.read_text(encoding="utf-8")
+                    except UnicodeDecodeError:
+                        raise ValueError(f"{p.name} is not a text file, so it can't be edited here "
+                                         "(scripts can still read it from the workspace)")
+                    return self._send(200, text, "text/plain; charset=utf-8")
                 if method == "PUT":
                     p.write_text(self._body().decode("utf-8"), encoding="utf-8")
                     return self._send(200, {"ok": True})
@@ -130,6 +144,7 @@ def make_handler(runner, log, token):
                 p = self._name({"name": [d.get("name", "")]})
                 if p.exists():
                     raise ValueError("file already exists")
+                p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(TEMPLATES.get(d.get("template"), ""), encoding="utf-8")
                 return self._send(200, {"ok": True})
             if route == "run" and method == "POST":
@@ -137,7 +152,36 @@ def make_handler(runner, log, token):
                 runner.run(d.get("name", ""), d.get("backend", "flet"))
                 return self._send(200, {"ok": True})
             if route == "stop" and method == "POST":
-                runner.stop()
+                return self._send(200, {"ok": True, "stuck": runner.stop() or 0})
+            if route == "restart" and method == "POST":
+                host = getattr(runner, "host", None)
+                if not hasattr(host, "restart"):
+                    raise ValueError("restart is only available on Android")
+                self._send(200, {"ok": True})
+                threading.Timer(0.3, host.restart).start()  # let the response go out first
+                return
+            if route == "pick":
+                host = getattr(runner, "host", None)
+                if not hasattr(host, "pick_files"):
+                    raise ValueError("file picker is only available on Android")
+                if method == "POST":
+                    d = self._json()
+                    kind = d.get("kind", "file")
+                    mode = d.get("mode", "copy")
+                    if kind not in ("file", "folder") or mode not in ("copy", "inplace"):
+                        raise ValueError("bad pick request")
+                    host.pick_files(kind, mode)
+                return self._send(200, dict(host.pick))
+            if route == "permissions" and method == "GET":
+                return self._send(200, perms.snapshot())
+            if route == "permissions/request" and method == "POST":
+                group = str(self._json().get("group", ""))
+                if group != "all" and group not in perms.LABELS:
+                    raise ValueError("unknown permission group")
+                try:
+                    perms.request(group)
+                except ImportError:
+                    raise ValueError("permissions can only be requested on Android")
                 return self._send(200, {"ok": True})
             if route == "log":
                 nxt, lines = log.read(int((q.get("since") or ["0"])[0]))
@@ -165,7 +209,7 @@ def make_handler(runner, log, token):
                     fn()
                 except Exception as e:
                     log.info(f"[pip] {what} failed: {e}")
-            threading.Thread(target=job, daemon=True).start()
+            threading.Thread(target=job, daemon=True, name="pyforge-pip").start()
 
     return Handler
 

@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import paths
+from . import paths, procs
 
 
 def _free_port():
@@ -24,25 +24,31 @@ class Runner:
     def __init__(self, log, host=None):
         self.log = log
         self.host = host  # object with call_ui(fn), show_toga(build), show_ide()
-        self.state = {"running": False, "backend": None, "script": None, "url": None, "error": None}
+        self.state = {"running": False, "backend": None, "script": None, "url": None, "error": None,
+                      "stuck": 0}
+        self._threads_before = procs.thread_idents()
+        self._procs_before = procs.descendants()
         self._server = None
         self._thread = None
         self._lock = threading.Lock()
         self._modules_before = set(sys.modules)
+        self._path_entries = []
+        self._user_roots = {str(paths.workspace())}
 
     # ------------------------------------------------------------- public
     def run(self, script, backend):
         if backend not in self.BACKENDS:
             raise ValueError(f"unknown backend {backend!r}")
-        path = paths.workspace() / script
+        path = paths.resolve(script)
         if not path.is_file():
             raise FileNotFoundError(script)
         self.stop()
         with self._lock:
-            self.state.update(running=True, backend=backend, script=script, url=None, error=None)
-            ws = str(paths.workspace())
-            if ws not in sys.path:
-                sys.path.insert(0, ws)
+            self.state.update(running=True, backend=backend, script=script, url=None, error=None, stuck=0)
+            # snapshot what already exists so Stop only kills what the script starts
+            self._threads_before = procs.thread_idents()
+            self._procs_before = procs.descendants()
+            self._prepare_paths(path)
             self._purge_user_modules()
             self.log.info(f"--- running {script} [{backend}] ---")
             target = self._run_flet if backend == "flet" else self._run_toga
@@ -50,31 +56,67 @@ class Runner:
             self._thread.start()
 
     def stop(self):
+        """Stop the script and everything it started: server, child processes, threads.
+
+        Returns the number of threads that would not die (0 = clean stop).
+        """
+        was_running = self.state["running"]
         with self._lock:
             srv, th = self._server, self._thread
             self._server = None
+        # 1. polite: let uvicorn / the script thread finish on their own
         if srv is not None:
             srv.should_exit = True
         if th is not None and th.is_alive() and th is not threading.current_thread():
-            th.join(timeout=5)
+            th.join(timeout=3)
+        # 2. firm: kill subprocesses (subprocess, multiprocessing, os.system, ...)
+        killed = procs.kill_new_processes(self._procs_before)
+        # 3. firmer: raise SystemExit inside every thread the script left behind
+        hit = procs.interrupt_new_threads(self._threads_before)
+        stuck = procs.join_all(hit, timeout=2)
         if self.state["backend"] == "toga" and self.host:
             self.host.call_ui(self.host.show_ide)
-        if self.state["running"]:
-            self.log.info("--- stopped ---")
-        self.state.update(running=False, url=None)
+        if was_running or killed or hit:
+            msg = "--- stopped"
+            if killed:
+                msg += f"; killed {len(killed)} process(es)"
+            if hit:
+                msg += f"; interrupted {len(hit)} thread(s)"
+            self.log.info(msg + " ---")
+        if stuck:
+            self.log.info(f"{len(stuck)} thread(s) did not stop (blocked in native code). "
+                          "Tap the restart button to close PyForge completely.")
+        self.state.update(running=False, url=None, stuck=len(stuck))
+        return len(stuck)
 
     # ------------------------------------------------------------ helpers
+    def _prepare_paths(self, script_path):
+        """Make `import sibling` work: project root and the script's own folder go on sys.path
+        (the previous project's entries are dropped so two projects can't shadow each other)."""
+        for p in self._path_entries:
+            while p in sys.path:
+                sys.path.remove(p)
+        root = str(paths.root())
+        entries = [root]
+        here = str(script_path.parent)
+        if here != root:
+            entries.append(here)
+        for p in reversed(entries):
+            sys.path.insert(0, p)
+        self._path_entries = entries
+        self._user_roots.add(root)
+
     def _purge_user_modules(self):
-        ws = str(paths.workspace())
+        roots = tuple(self._user_roots)
         for name in set(sys.modules) - self._modules_before:
             f = getattr(sys.modules.get(name), "__file__", None) or ""
-            if f.startswith(ws):
+            if f.startswith(roots):
                 del sys.modules[name]
 
     def _exec(self, path, extra_globals=None):
         g = {"__name__": "__main__", "__file__": str(path)}
         g.update(extra_globals or {})
-        os.chdir(paths.workspace())
+        os.chdir(paths.root())
         exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), g)
         return g
 
@@ -121,9 +163,12 @@ class Runner:
         server = uvicorn.Server(uvicorn.Config(asgi, host="127.0.0.1", port=port,
                                                log_level="warning", lifespan="on"))
         self._server = server
-        threading.Thread(target=self._announce, args=(server, f"http://127.0.0.1:{port}/"), daemon=True).start()
+        threading.Thread(target=self._announce, args=(server, f"http://127.0.0.1:{port}/"), daemon=True,
+                         name="pyforge-announce").start()
         try:
             asyncio.run(server.serve())
+        except SystemExit:  # injected by Stop
+            pass
         except BaseException:
             self._fail()
         self.state.update(running=False, url=None)
@@ -138,7 +183,7 @@ class Runner:
 
     def _flet_asgi(self, ft, originals, target):
         extra = {}
-        assets = paths.workspace() / "assets"
+        assets = paths.root() / "assets"
         if assets.is_dir():
             extra["assets_dir"] = str(assets)
         # Flet 1.x: ft.run(main, export_asgi_app=True) returns an ASGI app

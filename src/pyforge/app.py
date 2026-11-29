@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -6,12 +7,13 @@ import toga
 from toga.style import Pack
 from toga.style.pack import COLUMN
 
-from . import logbuf, paths, pkgmgr, runner as runner_mod, server
+from . import filepick, logbuf, paths, pkgmgr, runner as runner_mod, server
 
 
 class PyForge(toga.App):
     def startup(self):
         paths.set_home(self.paths.data)
+        paths.load_root()
         compat = str(Path(__file__).parent / "compat")
         if compat not in sys.path:
             sys.path.insert(0, compat)  # provides `jnius` and `android`
@@ -20,6 +22,7 @@ class PyForge(toga.App):
         import _pyforge_bridge
         _pyforge_bridge.set_app(self)
 
+        self.pick = {"pending": False, "files": [], "error": None}
         self.log = logbuf.LogBuffer()
         self.log.install()
         pkgmgr.ensure_on_path()
@@ -49,6 +52,39 @@ class PyForge(toga.App):
 
     def show_ide(self, *a):
         self.main_window.content = self.web
+
+    # ---- open file/folder picker (polled by the page: the WebView may be paused while the picker is up)
+    def pick_files(self, kind="file", mode="copy"):
+        if self.pick["pending"]:
+            return
+        self.pick = {"pending": True, "files": [], "error": None}
+        asyncio.run_coroutine_threadsafe(self._pick(kind, mode), self.loop)
+
+    async def _pick(self, kind, mode):
+        try:
+            new_root, names = await filepick.pick(self, kind, mode)
+            if new_root is not None:
+                # leave the old project cleanly: stop its script before the root changes
+                await asyncio.get_running_loop().run_in_executor(None, self.runner.stop)
+                paths.set_root(new_root)
+                self.log.info(f"[open] project: {new_root}" + (" (run in place)" if mode == "inplace" else ""))
+            if names:
+                self.log.info("[open] added " + ", ".join(names))
+            self.pick = {"pending": False, "files": names, "error": None, "switched": new_root is not None}
+        except Exception as e:  # noqa
+            self.log.info(f"[open] {type(e).__name__}: {e}")
+            self.pick = {"pending": False, "files": [], "error": str(e)}
+
+    # ---- last resort for Stop: relaunch the whole app (kills every thread and process)
+    def restart(self):
+        import _pyforge_bridge
+        from java import jclass
+        act = _pyforge_bridge.get_activity()
+        intent = act.getPackageManager().getLaunchIntentForPackage(act.getPackageName())
+        intent.addFlags(0x10000000 | 0x00008000)  # NEW_TASK | CLEAR_TASK
+        act.startActivity(intent)
+        Process = jclass("android.os.Process")
+        Process.killProcess(Process.myPid())
 
 
 def main():

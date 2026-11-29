@@ -206,5 +206,182 @@ class FletInterception(unittest.TestCase):
         self.assertFalse(r.state["running"])
 
 
+
+class StopKillsEverything(unittest.TestCase):
+    """Stop must end child processes and stray threads, but leave PyForge's own threads alone."""
+
+    def test_kills_child_process_and_thread(self):
+        import subprocess, threading
+        from pyforge import procs
+        t_before, p_before = procs.thread_idents(), procs.descendants()
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        stop = threading.Event()
+
+        def spin():
+            while not stop.is_set():
+                time.sleep(0.01)
+
+        th = threading.Thread(target=spin, daemon=True)
+        th.start()
+        self.assertIn(child.pid, procs.descendants())
+        killed = procs.kill_new_processes(p_before)
+        left = procs.join_all(procs.interrupt_new_threads(t_before), 2)
+        child.wait(timeout=5)
+        self.assertIn(child.pid, killed)
+        self.assertIsNotNone(child.returncode)
+        self.assertEqual(left, [])
+        th.join(2)
+        self.assertFalse(th.is_alive())
+
+    def test_protected_threads_survive(self):
+        import threading
+        from pyforge import procs
+        before = procs.thread_idents()
+        stop = threading.Event()
+        keep = threading.Thread(target=lambda: stop.wait(5), daemon=True, name="pyforge-pip")
+        keep.start()
+        self.assertEqual(procs.interrupt_new_threads(before), [])
+        self.assertTrue(keep.is_alive())
+        stop.set()
+        keep.join(2)
+
+    def test_runner_stop_cleans_up_after_script(self):
+        import threading
+        from pyforge import procs
+        r = runner_mod.Runner(logbuf.LogBuffer())
+        r._threads_before, r._procs_before = procs.thread_idents(), procs.descendants()
+        g = {}
+        exec(compile(
+            "import subprocess, sys, threading, time\n"
+            "CHILD = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "def spin():\n    while True: time.sleep(0.01)\n"
+            "threading.Thread(target=spin, daemon=True, name='userthread').start()\n", "s", "exec"), g)
+        self.assertEqual(r.stop(), 0)
+        g["CHILD"].wait(timeout=5)
+        self.assertFalse(any(t.name == "userthread" and t.is_alive() for t in threading.enumerate()))
+
+
+class FileNamesAndPerms(unittest.TestCase):
+    def test_safe_and_unique_names(self):
+        self.assertEqual(paths.safe_name("my script (1).py"), "my script _1_.py")
+        self.assertEqual(paths.safe_name("../../x.py"), "x.py")
+        self.assertEqual(paths.safe_name(""), "picked_file")
+        self.assertTrue(server.NAME_RE.match(paths.safe_name("a" * 200 + ".py")))
+        d = Path(tempfile.mkdtemp())
+        (d / "a.py").write_text("")
+        self.assertEqual(paths.unique_name(d, "a.py"), "a_1.py")
+        (d / "a_1.py").write_text("")
+        self.assertEqual(paths.unique_name(d, "a.py"), "a_2.py")
+        self.assertEqual(paths.unique_name(d, "b.py"), "b.py")
+
+    def test_permission_groups_by_android_version(self):
+        from pyforge import perms
+        self.assertEqual(perms.needed("camera", 34), ["android.permission.CAMERA"])
+        self.assertEqual(perms.needed("microphone", 28), ["android.permission.RECORD_AUDIO"])
+        self.assertEqual(perms.needed("notifications", 32), [])
+        self.assertEqual(perms.needed("notifications", 33), ["android.permission.POST_NOTIFICATIONS"])
+        self.assertEqual(len(perms.needed("media", 33)), 3)
+        self.assertEqual(perms.needed("media", 31), ["android.permission.READ_EXTERNAL_STORAGE"])
+        self.assertEqual(perms.needed("storage", 33), [])  # special all-files screen
+        self.assertEqual(len(perms.needed("storage", 28)), 2)
+        self.assertEqual({g["granted"] for g in perms.snapshot()}, {None})  # not on Android
+
+
+class Projects(unittest.TestCase):
+    def setUp(self):
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+
+    def tearDown(self):
+        paths.set_root(None)
+
+    def test_script_can_import_siblings_and_read_data_files(self):
+        proj = Path(tempfile.mkdtemp())  # lives outside the workspace: "run in place"
+        (proj / "pkg").mkdir()
+        (proj / "pkg" / "__init__.py").write_text("VALUE = 41\n")
+        (proj / "helper.py").write_text("def add(): return 1\n")
+        (proj / "data.txt").write_text("hello")
+        (proj / "main.py").write_text(
+            "import helper\nfrom pkg import VALUE\nOUT = (helper.add() + VALUE, open('data.txt').read())\n")
+        paths.set_root(proj)
+        self.assertEqual(paths.project_info()["inplace"], True)
+        self.assertEqual(paths.list_files(), ["data.txt", "helper.py", "main.py", "pkg/__init__.py"])
+        r = runner_mod.Runner(logbuf.LogBuffer())
+        path = paths.resolve("main.py")
+        r._prepare_paths(path)
+        try:
+            self.assertEqual(r._exec(path)["OUT"], (42, "hello"))
+        finally:
+            for m in ("helper", "pkg"):
+                sys.modules.pop(m, None)
+            r._prepare_paths(path)
+            for e in r._path_entries:
+                sys.path.remove(e)
+
+    def test_switching_projects_does_not_leak_modules_between_them(self):
+        a, b = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (a / "util.py").write_text("WHO = 'a'\n")
+        (b / "util.py").write_text("WHO = 'b'\n")
+        for d in (a, b):
+            (d / "main.py").write_text("import util\nOUT = util.WHO\n")
+        r = runner_mod.Runner(logbuf.LogBuffer())
+        got = []
+        for d in (a, b):
+            paths.set_root(d)
+            path = paths.resolve("main.py")
+            r._prepare_paths(path)
+            r._purge_user_modules()
+            got.append(r._exec(path)["OUT"])
+        for e in r._path_entries:
+            sys.path.remove(e)
+        sys.modules.pop("util", None)
+        self.assertEqual(got, ["a", "b"])
+
+    def test_paths_cannot_escape_the_project(self):
+        for bad in ("../x.py", "pkg/../../x.py", "/etc/passwd", ".hidden", ""):
+            with self.assertRaises(ValueError):
+                paths.resolve(bad)
+        self.assertEqual(paths.resolve("pkg/mod.py").name, "mod.py")
+
+    def test_docid_to_path(self):
+        from pyforge import filepick
+        self.assertEqual(filepick.docid_to_path("primary:Download/proj/main.py"), "/storage/emulated/0/Download/proj/main.py")
+        self.assertEqual(filepick.docid_to_path("1A2B-3C4D:code"), "/storage/1A2B-3C4D/code")
+        self.assertEqual(filepick.docid_to_path("primary:"), "/storage/emulated/0")
+        with self.assertRaises(ValueError):
+            filepick.docid_to_path("primary:../../data")
+
+
+class ProjectApi(unittest.TestCase):
+    def test_project_routes_and_nested_files(self):
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        (paths.workspace() / "demo" / "sub").mkdir(parents=True)
+        (paths.workspace() / "demo" / "sub" / "m.py").write_text("x = 1")
+        stopped = []
+        fake = types.SimpleNamespace(state={"running": False}, run=lambda n, b: None, stop=lambda: stopped.append(1))
+        token = "tok"
+        httpd = __import__("http.server", fromlist=["x"]).ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(fake, logbuf.LogBuffer(), token))
+        import threading
+        threading.Thread(target=httpd.serve_forever, daemon=True, name="pyforge-http").start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+        def call(path, method="GET", body=None):
+            req = urllib.request.Request(base + path, data=body, method=method, headers={"Cookie": f"pf={token}"})
+            return json.loads(urllib.request.urlopen(req).read() or b"null")
+
+        try:
+            self.assertEqual(call("/api/project")["projects"], ["demo"])
+            call("/api/project", "POST", json.dumps({"name": "demo"}).encode())
+            self.assertEqual(call("/api/files"), ["sub/m.py"])
+            self.assertEqual(stopped, [1])  # switching stops the running script
+            with self.assertRaises(urllib.error.HTTPError):
+                call("/api/project", "POST", json.dumps({"name": "nope"}).encode())
+            call("/api/new", "POST", json.dumps({"name": "sub/deeper/n.py"}).encode())
+            self.assertIn("sub/deeper/n.py", call("/api/files"))
+        finally:
+            httpd.shutdown()
+            paths.set_root(None)
+
 if __name__ == "__main__":
     unittest.main()

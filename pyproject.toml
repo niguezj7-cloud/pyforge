@@ -23,8 +23,21 @@ requires = ["toga-android>=0.4.8"]
 # arm64 only keeps the APK small. Add "x86_64" to run in the emulator.
 android_abis = ["arm64-v8a"]
 # The IDE page and Flet previews are served from http://127.0.0.1 inside the WebView.
-android_manifest_application_attrs_extra_content = 'android:usesCleartextTraffic="true"'
-# Permissions that plyer/jnius snippets commonly need (add more as required).
+android_manifest_application_attrs_extra_content = 'android:usesCleartextTraffic="true" android:requestLegacyExternalStorage="true"'
+# Permissions. The dangerous ones (camera, microphone, notifications, media, storage) must also be
+# allowed at runtime: use the "Android permissions" section of the Packages tab.
 android_manifest_extra_content = """
 <uses-permission android:name="android.permission.VIBRATE"/>
+<uses-permission android:name="android.permission.CAMERA"/>
+<uses-permission android:name="android.permission.RECORD_AUDIO"/>
+<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+<uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+<uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+<uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+<uses-feature android:name="android.hardware.camera" android:required="false"/>
+<uses-feature android:name="android.hardware.microphone" android:required="false"/>
 """
