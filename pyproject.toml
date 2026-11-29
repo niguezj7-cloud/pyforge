@@ -1,0 +1,30 @@
+[build-system]
+requires = ["briefcase"]
+
+[tool.briefcase]
+project_name = "PyForge"
+bundle = "dev.pyforge"
+version = "0.1.0"
+url = "https://example.com/pyforge"
+license.file = "LICENSE"
+author = "Your Name"
+author_email = "you@example.com"
+
+[tool.briefcase.app.pyforge]
+formal_name = "PyForge"
+description = "Python editor with live Flet and Toga previews"
+sources = ["src/pyforge"]
+# Bundled at build time. Flet's own dependency tree is the biggest unknown:
+# if the build fails resolving it, pin a Flet version here.
+requires = ["flet", "uvicorn", "fastapi", "plyer", "packaging"]
+
+[tool.briefcase.app.pyforge.android]
+requires = ["toga-android>=0.4.8"]
+# arm64 only keeps the APK small. Add "x86_64" to run in the emulator.
+android_abis = ["arm64-v8a"]
+# The IDE page and Flet previews are served from http://127.0.0.1 inside the WebView.
+android_manifest_application_attrs_extra_content = 'android:usesCleartextTraffic="true"'
+# Permissions that plyer/jnius snippets commonly need (add more as required).
+android_manifest_extra_content = """
+<uses-permission android:name="android.permission.VIBRATE"/>
+"""

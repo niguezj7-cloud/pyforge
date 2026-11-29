@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PyForge</title>
+<style>
+:root{--bg:#11151c;--panel:#1a212b;--line:#2a3441;--fg:#d7dde6;--dim:#7f8b9b;--acc:#4da3ff;--ok:#3ecf8e;--bad:#ff6b6b;
+--kw:#c792ea;--st:#9ece6a;--cm:#5c6773;--nu:#f78c6c;--fn:#82aaff}
+@media(prefers-color-scheme:light){:root{--bg:#fafbfc;--panel:#eef1f5;--line:#d5dbe3;--fg:#1d2630;--dim:#667284;--acc:#0b6bcb;--ok:#14804a;--bad:#c62828;
+--kw:#8250df;--st:#1a7f37;--cm:#8b949e;--nu:#b35900;--fn:#0550ae}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif;display:flex;flex-direction:column;
+padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0)}
+header,nav,#keys,#newbar{display:flex;gap:6px;padding:6px;background:var(--panel);border-bottom:1px solid var(--line);align-items:center}
+button,select,input{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button.run{background:var(--ok);color:#06210f;border:0;font-weight:600}button.stop{background:var(--bad);color:#fff;border:0}
+nav button{flex:1;border:0;background:none;border-bottom:2px solid transparent;border-radius:0;color:var(--dim)}
+nav button.on{color:var(--acc);border-bottom-color:var(--acc)}
+main{flex:1;min-height:0;position:relative}section{position:absolute;inset:0;display:none;flex-direction:column}section.on{display:flex}
+.ed{position:relative;flex:1;min-height:0;overflow:hidden}
+#hl,#src{position:absolute;inset:0;margin:0;padding:10px 10px 10px 10px;border:0;font:13px/1.5 ui-monospace,Menlo,monospace;
+tab-size:4;white-space:pre;overflow:auto;letter-spacing:0}
+#hl{pointer-events:none;color:var(--fg)}#src{background:transparent;color:transparent;caret-color:var(--fg);resize:none;outline:none;
+-webkit-text-fill-color:transparent}
+#src::selection{background:rgba(77,163,255,.35);-webkit-text-fill-color:transparent}
+.kw{color:var(--kw)}.st{color:var(--st)}.cm{color:var(--cm);font-style:italic}.nu{color:var(--nu)}.fn{color:var(--fn)}
+#keys{overflow-x:auto;border-top:1px solid var(--line);border-bottom:0}#keys button{min-width:38px;padding:6px 8px}
+iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:16px;color:var(--dim)}
+pre#log{flex:1;margin:0;padding:10px;overflow:auto;font:12px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+.pad{padding:10px;overflow:auto;flex:1}.pad h4{margin:14px 0 6px;color:var(--dim);font-weight:600}
+textarea#specs{width:100%;height:72px;font:13px ui-monospace,monospace}
+.row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.tag{font-size:11px;color:var(--dim)}#newbar,#filepanel{display:none}#filepanel{flex-direction:column;background:var(--panel);border-bottom:1px solid var(--line);padding:6px;gap:4px}
+#filepanel.on{display:flex}#newbar.on{display:flex}
+</style></head><body>
+<header>
+  <button id="filebtn" style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis">main.py ▾</button>
+  <select id="backend"><option value="flet">Flet</option><option value="toga">Toga</option><option disabled>Kivy (soon)</option></select>
+  <button class="run" id="run">▶ Run</button><button class="stop" id="stop">■</button>
+</header>
+<div id="filepanel">
+  <div id="filelist"></div>
+  <div id="newbar" class="on"><input id="newname" placeholder="new_file.py" style="flex:1;min-width:0"><select id="tpl"></select><button id="create">Add</button></div>
+  <button id="del">Delete current file</button>
+</div>
+<nav><button data-t="code" class="on">Code</button><button data-t="preview">Preview</button><button data-t="console">Console</button><button data-t="pkgs">Packages</button></nav>
+<main>
+<section id="code" class="on"><div class="ed"><pre id="hl"></pre><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div>
+<div id="keys"></div></section>
+<section id="preview"><div id="ph">Press Run. Flet apps appear here; Toga apps take over the whole screen.</div><iframe id="fr" hidden></iframe></section>
+<section id="console"><div style="padding:6px;border-bottom:1px solid var(--line)"><button id="clr">Clear</button></div><pre id="log"></pre></section>
+<section id="pkgs"><div class="pad">
+  <h4>Install libraries (one requirement per line)</h4>
+  <textarea id="specs" placeholder="requests&#10;rich==13.7.1&#10;numpy"></textarea>
+  <button id="inst" class="run" style="margin-top:6px">Install</button>
+  <div class="tag" style="margin-top:6px">Pure-Python wheels from PyPI and Android wheels from the Chaquopy index. Output appears in Console.</div>
+  <h4>Installed</h4><div id="inst-list"></div>
+  <h4>Bundled</h4><div id="bun-list"></div>
+</div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s);let cur=null,saveT=null,logPos=0,lastUrl=null,logLines=[];
+const api=(p,o={})=>fetch('/api/'+p,o).then(async r=>{const t=await r.text();if(!r.ok)throw new Error((JSON.parse(t||'{}').error)||r.status);return t&&r.headers.get('content-type').includes('json')?JSON.parse(t):t});
+const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const KW='False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield self'.split(' ');
+const RE=new RegExp('(#.*)|("""[\\s\\S]*?"""|\'\'\'[\\s\\S]*?\'\'\'|"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\')|(\\b\\d[\\d_.]*\\b)|(\\b[A-Za-z_]\\w*\\b)','g');
+function hi(t){let out='',last=0,m,prev='';RE.lastIndex=0;while((m=RE.exec(t))){out+=esc(t.slice(last,m.index));last=RE.lastIndex;
+ if(m[1])out+='<span class="cm">'+esc(m[1])+'</span>';else if(m[2])out+='<span class="st">'+esc(m[2])+'</span>';else if(m[3])out+='<span class="nu">'+m[3]+'</span>';
+ else{const w=m[4];const isDef=/(def|class)\s*$/.test(t.slice(Math.max(0,m.index-8),m.index));out+=KW.includes(w)?'<span class="kw">'+w+'</span>':isDef?'<span class="fn">'+w+'</span>':w}}
+ return out+esc(t.slice(last))+'\n'}
+const src=$('#src'),hl=$('#hl');let raf=0;
+function paint(){cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{hl.innerHTML=hi(src.value);hl.scrollTop=src.scrollTop;hl.scrollLeft=src.scrollLeft})}
+src.addEventListener('scroll',()=>{hl.scrollTop=src.scrollTop;hl.scrollLeft=src.scrollLeft});
+function ins(s){const a=src.selectionStart,b=src.selectionEnd;src.setRangeText(s,a,b,'end');changed()}
+function changed(){paint();clearTimeout(saveT);saveT=setTimeout(save,600)}
+src.addEventListener('input',changed);
+src.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();ins('    ')}else if(e.key==='Enter'){const v=src.value,p=src.selectionStart,ls=v.lastIndexOf('\n',p-1)+1;let ind=/^ */.exec(v.slice(ls,p))[0];if(/:\s*$/.test(v.slice(ls,p)))ind+='    ';e.preventDefault();ins('\n'+ind)}});
+for(const k of ['⇥','(',')','[',']','{','}',':','"',"'",'=','#','_','.',',']){const b=document.createElement('button');b.textContent=k;b.onclick=()=>{src.focus();ins(k==='⇥'?'    ':k)};$('#keys').appendChild(b)}
+async function save(){if(cur)await api('file?name='+encodeURIComponent(cur),{method:'PUT',body:src.value}).catch(e=>log('[save] '+e.message))}
+async function openFile(n){await save();cur=n;$('#filebtn').textContent=n+' ▾';src.value=await api('file?name='+encodeURIComponent(n));paint();$('#filepanel').classList.remove('on')}
+async function files(){const f=await api('files');const box=$('#filelist');box.innerHTML='';f.forEach(n=>{const b=document.createElement('button');b.textContent=n;b.style.cssText='display:block;width:100%;text-align:left;margin-bottom:4px';b.onclick=()=>openFile(n);box.appendChild(b)});return f}
+$('#filebtn').onclick=()=>$('#filepanel').classList.toggle('on');
+$('#create').onclick=async()=>{let n=$('#newname').value.trim();if(!n)return;if(!n.includes('.'))n+='.py';try{await post('new',{name:n,template:$('#tpl').value});$('#newname').value='';await files();await openFile(n)}catch(e){log('[new] '+e.message)}};
+let armed=0;$('#del').onclick=async()=>{if(!cur)return;if(!armed){armed=1;$('#del').textContent='Tap again to delete '+cur;setTimeout(()=>{armed=0;$('#del').textContent='Delete current file'},3000);return}
+ armed=0;$('#del').textContent='Delete current file';await api('file?name='+encodeURIComponent(cur),{method:'DELETE'});cur=null;const f=await files();if(f.length)openFile(f[0]);else{src.value='';paint()}};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+function tab(t){document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x.dataset.t===t));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===t));if(t==='pkgs')pkgs()}
+function log(s){logLines.push(s);render()}function render(){const el=$('#log');const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-30;el.textContent=logLines.slice(-800).join('\n');if(atEnd)el.scrollTop=el.scrollHeight}
+$('#clr').onclick=async()=>{await post('clearlog');logLines=[];render()};
+$('#run').onclick=async()=>{await save();$('#fr').hidden=true;$('#fr').src='about:blank';lastUrl=null;try{await post('run',{name:cur,backend:$('#backend').value});$('#ph').textContent='Starting…';tab($('#backend').value==='flet'?'preview':'console')}catch(e){log('[run] '+e.message);tab('console')}};
+$('#stop').onclick=async()=>{await post('stop');$('#fr').hidden=true;$('#ph').hidden=false;$('#ph').textContent='Stopped.'};
+async function poll(){try{const l=await api('log?since='+logPos);logPos=l.next;if(l.lines.length){logLines.push(...l.lines);render()}
+ const s=await api('state');if(s.url&&s.url!==lastUrl){lastUrl=s.url;$('#fr').src=s.url;$('#fr').hidden=false;$('#ph').hidden=true}
+ if(!s.running&&s.error&&$('#ph').textContent==='Starting…')$('#ph').textContent='Failed: '+s.error}catch(e){}setTimeout(poll,800)}
+async function pkgs(){const d=await api('packages');const row=(p,x)=>`<div class="row"><span>${esc(p.name)} <span class="tag">${esc(p.version||'')}</span></span>${x||''}</div>`;
+ $('#inst-list').innerHTML=d.installed.length?d.installed.map(p=>row(p,`<button data-rm="${esc(p.name)}">Remove</button>`)).join(''):'<div class="tag">Nothing installed yet.</div>';
+ $('#bun-list').innerHTML=d.bundled.map(p=>row(p)).join('');
+ document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{await post('packages/remove',{name:b.dataset.rm});tab('console')})}
+$('#inst').onclick=async()=>{const specs=$('#specs').value.split('\n').map(s=>s.trim()).filter(Boolean);if(!specs.length)return;await post('packages/install',{specs});$('#specs').value='';tab('console');setTimeout(()=>{},0)};
+setInterval(()=>{if($('#pkgs').classList.contains('on'))pkgs()},4000);
+(async()=>{const t=await api('templates');$('#tpl').innerHTML='<option value="">Empty</option>'+t.map(x=>`<option>${esc(x)}</option>`).join('');
+ const f=await files();if(f.length)await openFile(f.includes('main.py')?'main.py':f[0]);poll()})();
+</script></body></html>

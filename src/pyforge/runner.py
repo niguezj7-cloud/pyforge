@@ -1,0 +1,191 @@
+"""Runs the user's script with one of the preview backends (flet, toga)."""
+import asyncio
+import contextlib
+import importlib
+import os
+import socket
+import sys
+import threading
+import time
+import traceback
+
+from . import paths
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Runner:
+    BACKENDS = ("flet", "toga")
+
+    def __init__(self, log, host=None):
+        self.log = log
+        self.host = host  # object with call_ui(fn), show_toga(build), show_ide()
+        self.state = {"running": False, "backend": None, "script": None, "url": None, "error": None}
+        self._server = None
+        self._thread = None
+        self._lock = threading.Lock()
+        self._modules_before = set(sys.modules)
+
+    # ------------------------------------------------------------- public
+    def run(self, script, backend):
+        if backend not in self.BACKENDS:
+            raise ValueError(f"unknown backend {backend!r}")
+        path = paths.workspace() / script
+        if not path.is_file():
+            raise FileNotFoundError(script)
+        self.stop()
+        with self._lock:
+            self.state.update(running=True, backend=backend, script=script, url=None, error=None)
+            ws = str(paths.workspace())
+            if ws not in sys.path:
+                sys.path.insert(0, ws)
+            self._purge_user_modules()
+            self.log.info(f"--- running {script} [{backend}] ---")
+            target = self._run_flet if backend == "flet" else self._run_toga
+            self._thread = threading.Thread(target=target, args=(path,), daemon=True, name="pyforge-run")
+            self._thread.start()
+
+    def stop(self):
+        with self._lock:
+            srv, th = self._server, self._thread
+            self._server = None
+        if srv is not None:
+            srv.should_exit = True
+        if th is not None and th.is_alive() and th is not threading.current_thread():
+            th.join(timeout=5)
+        if self.state["backend"] == "toga" and self.host:
+            self.host.call_ui(self.host.show_ide)
+        if self.state["running"]:
+            self.log.info("--- stopped ---")
+        self.state.update(running=False, url=None)
+
+    # ------------------------------------------------------------ helpers
+    def _purge_user_modules(self):
+        ws = str(paths.workspace())
+        for name in set(sys.modules) - self._modules_before:
+            f = getattr(sys.modules.get(name), "__file__", None) or ""
+            if f.startswith(ws):
+                del sys.modules[name]
+
+    def _exec(self, path, extra_globals=None):
+        g = {"__name__": "__main__", "__file__": str(path)}
+        g.update(extra_globals or {})
+        os.chdir(paths.workspace())
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), g)
+        return g
+
+    def _fail(self, msg=None):
+        if msg:
+            self.log.info(msg)
+        else:
+            traceback.print_exc()
+        self.state.update(running=False, error=msg or "script failed (see console)")
+
+    # --------------------------------------------------------------- flet
+    def _run_flet(self, path):
+        try:
+            import flet as ft
+        except ImportError as e:
+            return self._fail(f"Flet is not installed in this build: {e}")
+        captured, originals = {}, {}
+
+        def fake(main=None, *args, **kwargs):
+            captured["target"] = main if main is not None else kwargs.get("target")
+            captured["kwargs"] = kwargs
+
+        for name in ("run", "app"):
+            if hasattr(ft, name):
+                originals[name] = getattr(ft, name)
+                setattr(ft, name, fake)
+        try:
+            try:
+                self._exec(path)
+            except BaseException:
+                return self._fail()
+        finally:
+            for name, fn in originals.items():
+                setattr(ft, name, fn)
+        target = captured.get("target")
+        if target is None:
+            return self._fail("The script never called ft.run(main) / ft.app(target=main).")
+        try:
+            asgi = self._flet_asgi(ft, originals, target)
+            import uvicorn
+        except BaseException:
+            return self._fail()
+        port = _free_port()
+        server = uvicorn.Server(uvicorn.Config(asgi, host="127.0.0.1", port=port,
+                                               log_level="warning", lifespan="on"))
+        self._server = server
+        threading.Thread(target=self._announce, args=(server, f"http://127.0.0.1:{port}/"), daemon=True).start()
+        try:
+            asyncio.run(server.serve())
+        except BaseException:
+            self._fail()
+        self.state.update(running=False, url=None)
+
+    def _announce(self, server, url):
+        for _ in range(400):
+            if server.started:
+                self.state["url"] = url
+                self.log.info(f"Flet app serving at {url}")
+                return
+            time.sleep(0.05)
+
+    def _flet_asgi(self, ft, originals, target):
+        extra = {}
+        assets = paths.workspace() / "assets"
+        if assets.is_dir():
+            extra["assets_dir"] = str(assets)
+        # Flet 1.x: ft.run(main, export_asgi_app=True) returns an ASGI app
+        for name in ("run", "app"):
+            fn = originals.get(name)
+            if fn:
+                try:
+                    app = fn(target, export_asgi_app=True, **extra)
+                    if app is not None:
+                        return app
+                except TypeError:
+                    pass
+        # Flet 0.2x: flet.fastapi / flet_web.fastapi / flet_fastapi
+        for modname in ("flet.fastapi", "flet_web.fastapi", "flet_fastapi"):
+            try:
+                ff = importlib.import_module(modname)
+            except ImportError:
+                continue
+            from fastapi import FastAPI
+
+            @contextlib.asynccontextmanager
+            async def lifespan(_app):
+                await ff.app_manager.start()
+                yield
+                await ff.app_manager.shutdown()
+
+            api = FastAPI(lifespan=lifespan)
+            api.mount("/", ff.app(target, **extra))
+            return api
+        raise RuntimeError("This Flet version has no ASGI entry point PyForge knows about. "
+                           "Install a different version from the Packages tab or update runner._flet_asgi().")
+
+    # --------------------------------------------------------------- toga
+    def _run_toga(self, path):
+        if not self.host:
+            return self._fail("No host window available for Toga previews.")
+
+        def show():
+            try:
+                g = self._exec(path)
+                build = g.get("build")
+                if not callable(build):
+                    return self._fail("Toga scripts must define build(app) returning a toga widget.")
+                self.host.show_toga(build)
+                self.log.info("Toga preview is showing. Tap 'PyForge' at the top to go back.")
+            except BaseException:
+                self._fail()
+                self.host.show_ide()
+
+        self.host.call_ui(show)
