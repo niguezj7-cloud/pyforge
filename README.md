@@ -37,6 +37,15 @@ Locally: `pip install briefcase && briefcase package android -p debug-apk`.
 - **Permissions**: camera, microphone, notifications, media and storage are declared in
   `pyproject.toml`; allow them at runtime from *Packages → Android permissions*.
 
+## Flet extensions
+`flet-map`, `flet-permission-handler` and `flet-ads` are bundled. Any other `flet-*` extension is a
+pure-Python wheel, so install it from the Packages tab and press Run; no rebuild. A failed
+`import flet_xxx` prints a hint with the package name.
+Limits: the extension's Flutter half must already be in the Flet web client that ships with `flet`
+(PyForge can't compile Flutter on the phone). Ads (`google_mobile_ads`) have no web implementation, so
+they can't render in the WebView. Browser-style permissions don't reach Android either; use
+*Packages -> Android permissions* instead.
+
 ## Not verified yet (needs a device)
 0. New this round: toga-android's `intent_result` (Open file…), the runtime permission prompts,
    the all-files-access screen, and the ↻ restart.

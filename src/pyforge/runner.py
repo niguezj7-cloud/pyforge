@@ -125,7 +125,19 @@ class Runner:
             self.log.info(msg)
         else:
             traceback.print_exc()
+            hint = self.extension_hint(sys.exc_info()[1])
+            if hint:
+                self.log.info(hint)
         self.state.update(running=False, error=msg or "script failed (see console)")
+
+    @staticmethod
+    def extension_hint(exc):
+        """Flet extensions (flet_map, flet_ads, ...) are ordinary pure-Python wheels: no rebuild needed."""
+        name = getattr(exc, "name", None) or ""
+        if isinstance(exc, ModuleNotFoundError) and name.startswith("flet_"):
+            pkg = name.split(".")[0].replace("_", "-")
+            return f"Hint: install '{pkg}' from the Packages tab, then press Run again (no rebuild needed)."
+        return None
 
     # --------------------------------------------------------------- flet
     def _run_flet(self, path):

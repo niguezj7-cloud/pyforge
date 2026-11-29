@@ -16,7 +16,9 @@ description = "Python editor with live Flet and Toga previews"
 sources = ["src/pyforge"]
 # Bundled at build time. Flet's own dependency tree is the biggest unknown:
 # if the build fails resolving it, pin a Flet version here.
-requires = ["flet", "uvicorn", "fastapi", "plyer", "packaging"]
+# flet-map / flet-permission-handler / flet-ads are bundled so `import flet_map` etc. work offline;
+# they can also be installed later from the Packages tab without rebuilding.
+requires = ["flet", "flet-map", "flet-permission-handler", "flet-ads", "uvicorn", "fastapi", "plyer", "packaging"]
 
 [tool.briefcase.app.pyforge.android]
 requires = ["toga-android>=0.4.8"]

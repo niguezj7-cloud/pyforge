@@ -383,5 +383,15 @@ class ProjectApi(unittest.TestCase):
             httpd.shutdown()
             paths.set_root(None)
 
+
+class ExtensionHint(unittest.TestCase):
+    def test_hint_for_missing_flet_extension(self):
+        try:
+            import flet_definitely_missing_ext  # noqa
+        except ImportError as e:
+            self.assertIn("flet-definitely-missing-ext", runner_mod.Runner.extension_hint(e))
+        self.assertIsNone(runner_mod.Runner.extension_hint(ValueError("x")))
+        self.assertIsNone(runner_mod.Runner.extension_hint(ModuleNotFoundError("x", name="requests")))
+
 if __name__ == "__main__":
     unittest.main()

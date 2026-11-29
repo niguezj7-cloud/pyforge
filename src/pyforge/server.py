@@ -18,7 +18,7 @@ from .templates import TEMPLATES
 STATIC = Path(__file__).parent / "static"
 NAME_RE = re.compile(r"^[\w][\w\-. ]{0,63}$")
 MAX_BODY = 2_000_000
-BUNDLED = ("flet", "plyer", "toga-android", "uvicorn", "fastapi")
+BUNDLED = ("flet", "flet-map", "flet-permission-handler", "flet-ads", "plyer", "toga-android", "uvicorn", "fastapi")
 
 
 def _version(dist):
