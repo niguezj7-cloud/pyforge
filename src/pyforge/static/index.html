@@ -35,7 +35,8 @@ textarea#specs{width:100%;height:72px;font:13px ui-monospace,monospace}
 #filelist{max-height:34vh;overflow:auto}#filepanel.on{display:flex}#newbar.on{display:flex}
 </style></head><body>
 <header>
-  <button id="filebtn" style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis">main.py ▾</button>
+  <button id="filebtn" style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">main.py ▾</button>
+  <button id="save" title="Save (Ctrl+S)">💾</button>
   <select id="backend"><option value="flet">Flet</option><option value="toga">Toga</option><option disabled>Kivy (soon)</option></select>
   <button class="run" id="run">▶ Run</button><button class="stop" id="stop">■</button>
 </header>
@@ -80,12 +81,18 @@ function gutter(){const n=src.value.split('\n').length;if(n!==nLines){nLines=n;l
 function paint(){cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{hl.innerHTML=hi(src.value);gutter();hl.scrollTop=src.scrollTop;hl.scrollLeft=src.scrollLeft})}
 src.addEventListener('scroll',()=>{hl.scrollTop=src.scrollTop;hl.scrollLeft=src.scrollLeft;ln.scrollTop=src.scrollTop});
 function ins(s){const a=src.selectionStart,b=src.selectionEnd;src.setRangeText(s,a,b,'end');changed()}
-function changed(){paint();clearTimeout(saveT);saveT=setTimeout(save,600)}
+let dirty=false;function label(){$('#filebtn').textContent=(cur||'No files')+(dirty?' ●':'')+' ▾'}
+function changed(){dirty=true;label();paint();clearTimeout(saveT);saveT=setTimeout(save,600)}
 src.addEventListener('input',changed);
 src.addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();ins('    ')}else if(e.key==='Enter'){const v=src.value,p=src.selectionStart,ls=v.lastIndexOf('\n',p-1)+1;let ind=/^ */.exec(v.slice(ls,p))[0];if(/:\s*$/.test(v.slice(ls,p)))ind+='    ';e.preventDefault();ins('\n'+ind)}});
 for(const k of ['⇥','(',')','[',']','{','}',':','"',"'",'=','#','_','.',',']){const b=document.createElement('button');b.textContent=k;b.onclick=()=>{src.focus();ins(k==='⇥'?'    ':k)};$('#keys').appendChild(b)}
-async function save(){if(cur)await api('file?name='+encodeURIComponent(cur),{method:'PUT',body:src.value}).catch(e=>log('[save] '+e.message))}
-async function openFile(n){await save();const t=await api('file?name='+encodeURIComponent(n));cur=n;$('#filebtn').textContent=n+' ▾';src.value=t;paint();$('#filepanel').classList.remove('on')}
+async function save(){clearTimeout(saveT);if(!cur)return true;const n=cur,v=src.value;
+ try{await api('file?name='+encodeURIComponent(n),{method:'PUT',body:v});if(cur===n&&src.value===v){dirty=false;label()}return true}
+ catch(e){log('[save] '+e.message);return false}}
+$('#save').onclick=async()=>{const b=$('#save');b.disabled=true;const ok=await save();b.textContent=ok?'✓':'⚠';setTimeout(()=>{b.textContent='💾';b.disabled=false},1000)};
+src.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();save()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});addEventListener('pagehide',()=>save());
+async function openFile(n){await save();const t=await api('file?name='+encodeURIComponent(n));cur=n;dirty=false;label();src.value=t;paint();$('#filepanel').classList.remove('on')}
 async function files(){const f=await api('files');const box=$('#filelist');box.innerHTML='';f.forEach(n=>{const b=document.createElement('button');b.textContent=n;b.style.cssText='display:block;width:100%;text-align:left;margin-bottom:4px';b.onclick=()=>openFile(n).catch(e=>log('[open] '+e.message));box.appendChild(b)});return f}
 $('#filebtn').onclick=()=>$('#filepanel').classList.toggle('on');
 $('#create').onclick=async()=>{let n=$('#newname').value.trim();if(!n)return;if(!n.includes('.'))n+='.py';try{await post('new',{name:n,template:$('#tpl').value});$('#newname').value='';await files();await openFile(n)}catch(e){log('[new] '+e.message)}};
@@ -94,7 +101,7 @@ async function projects(){const p=await api('project');
  $('#proj').value=p.current}
 async function showProject(prefer){const f=await files();await projects();
  const n=(prefer&&f.includes(prefer)&&prefer)||(f.includes('main.py')?'main.py':f.find(x=>/\.py$/.test(x))||f[0]);
- if(n)await openFile(n).catch(e=>log('[open] '+e.message));else{cur=null;src.value='';paint();$('#filebtn').textContent='No files ▾'}}
+ if(n)await openFile(n).catch(e=>log('[open] '+e.message));else{cur=null;dirty=false;src.value='';paint();label()}}
 $('#proj').onchange=async()=>{const v=$('#proj').value;if(v==='@')return;await save();cur=null;
  try{await post('project',{name:v})}catch(e){log('[project] '+e.message)}await showProject()};
 async function pickFrom(kind,btn,label){const b=$(btn);b.disabled=true;b.textContent='Choosing…';await save();const prev=cur;cur=null;
