@@ -33,11 +33,19 @@ textarea#specs{width:100%;height:72px;font:13px ui-monospace,monospace}
 .row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .tag{font-size:11px;color:var(--dim)}#newbar,#filepanel{display:none}#filepanel{flex-direction:column;background:var(--panel);border-bottom:1px solid var(--line);padding:6px;gap:4px}
 #filelist{max-height:34vh;overflow:auto}#filepanel.on{display:flex}#newbar.on{display:flex}
+nav button{padding:8px 2px;font-size:13px}
+nav button.dot::after{content:" \25CF";color:var(--acc)}
+#gal{flex:1;overflow:auto;padding:8px}#gal figure{margin:0 0 14px}#gal img{max-width:100%;background:#fff;border:1px solid var(--line);border-radius:6px}
+#gal figcaption{font-size:12px;color:var(--dim);margin-bottom:4px}
+#stdin-row{display:none;gap:6px;padding:6px;border-top:1px solid var(--line);background:var(--panel)}#stdin-row input{flex:1;min-width:0}
+.pad label{display:block;margin:10px 0 2px;color:var(--dim);font-size:12px}
+.pad input[type=text],.pad input[type=password],.pad select{width:100%}
+#build textarea{width:100%;height:84px;font:13px ui-monospace,monospace}
 </style></head><body>
 <header>
   <button id="filebtn" style="flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">main.py ▾</button>
   <button id="save" title="Save (Ctrl+S)">💾</button>
-  <select id="backend"><option value="flet">Flet</option><option value="toga">Toga</option><option disabled>Kivy (soon)</option></select>
+  <select id="backend"><option value="python">Python</option><option value="flet">Flet</option><option value="toga">Toga</option><option disabled>Kivy (soon)</option></select>
   <button class="run" id="run">▶ Run</button><button class="stop" id="stop">■</button>
 </header>
 <div id="filepanel">
@@ -47,12 +55,12 @@ textarea#specs{width:100%;height:72px;font:13px ui-monospace,monospace}
   <div style="display:flex;gap:6px"><button id="open" style="flex:1">Open file…</button><button id="openDir" style="flex:1">Open folder…</button></div>
   <button id="del">Delete current file</button>
 </div>
-<nav><button data-t="code" class="on">Code</button><button data-t="preview">Preview</button><button data-t="console">Console</button><button data-t="pkgs">Packages</button></nav>
+<nav><button data-t="code" class="on">Code</button><button data-t="preview">Preview</button><button data-t="console">Console</button><button data-t="pkgs">Packages</button><button data-t="build">Build</button></nav>
 <main>
 <section id="code" class="on"><div class="ed"><pre id="ln" aria-hidden="true">1</pre><div class="code"><pre id="hl"></pre><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div>
 <div id="keys"></div></section>
-<section id="preview"><div id="ph">Press Run. Flet apps appear here; Toga apps take over the whole screen.</div><iframe id="fr" hidden></iframe></section>
-<section id="console"><div style="padding:6px;border-bottom:1px solid var(--line)"><button id="clr">Clear</button></div><pre id="log"></pre></section>
+<section id="preview"><div id="ph">Press Run. Flet apps appear here; Toga apps take over the whole screen.</div><div id="gal" hidden></div><iframe id="fr" hidden></iframe></section>
+<section id="console"><div style="padding:6px;border-bottom:1px solid var(--line)"><button id="clr">Clear</button></div><pre id="log"></pre><div id="stdin-row"><input type="text" id="stdin" placeholder="Input for the script (press Enter)" autocapitalize="off" autocorrect="off"><button id="stdin-send">Send</button></div></section>
 <section id="pkgs"><div class="pad">
   <h4>Android permissions</h4><div id="perm-list"></div>
   <button id="perm-all" class="run" style="margin-top:6px">Allow all</button>
@@ -64,9 +72,27 @@ textarea#specs{width:100%;height:72px;font:13px ui-monospace,monospace}
   <h4>Installed</h4><div id="inst-list"></div>
   <h4>Bundled</h4><div id="bun-list"></div>
 </div></section>
+<section id="build"><div class="pad">
+  <div class="tag" id="b-folder"></div>
+  <h4>Make an Android project from the opened folder</h4>
+  <label>App name</label><input type="text" id="b-name">
+  <label>App ID</label><input type="text" id="b-id" placeholder="dev.pyforge.myapp" autocapitalize="off" autocorrect="off">
+  <label>Framework</label><select id="b-fw"><option value="flet">Flet (flet build)</option><option value="toga">Toga (Briefcase)</option><option value="kivy">Kivy (Buildozer)</option></select>
+  <label>Entry script</label><select id="b-entry"></select>
+  <label>Libraries, one per line (found from your imports)</label><textarea id="b-libs" spellcheck="false" autocapitalize="off"></textarea>
+  <div class="tag" id="b-warn" style="margin-top:4px"></div>
+  <div style="display:flex;gap:6px;margin-top:8px"><button id="b-make" style="flex:1">Make project files</button><button id="b-redetect">Re-detect</button></div>
+  <h4>GitHub</h4>
+  <div id="b-gh"></div>
+  <label>Repository name</label><input type="text" id="b-repo" autocapitalize="off" autocorrect="off">
+  <label style="display:flex;gap:6px;align-items:center;color:var(--fg)"><input type="checkbox" id="b-priv" checked> Private repository</label>
+  <button id="b-push" class="run" style="margin-top:8px;width:100%">Make project + upload to GitHub</button>
+  <div id="b-result" style="margin-top:10px"></div>
+  <div class="tag" style="margin-top:8px">Every push to GitHub runs a build; the APK appears under Actions → latest run → Artifacts. Your own build files are never overwritten.</div>
+</div></section>
 </main>
 <script>
-const $=s=>document.querySelector(s);let cur=null,saveT=null,logPos=0,lastUrl=null,logLines=[];
+const $=s=>document.querySelector(s);let cur=null,saveT=null,logPos=0,lastUrl=null,logLines=[],logTail='',gSig='',shownOnce=false,wasWaiting=false;
 const api=(p,o={})=>fetch('/api/'+p,o).then(async r=>{const t=await r.text();if(!r.ok)throw new Error((JSON.parse(t||'{}').error)||r.status);return t&&r.headers.get('content-type').includes('json')?JSON.parse(t):t});
 const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
@@ -92,7 +118,8 @@ async function save(){clearTimeout(saveT);if(!cur)return true;const n=cur,v=src.
 $('#save').onclick=async()=>{const b=$('#save');b.disabled=true;const ok=await save();b.textContent=ok?'✓':'⚠';setTimeout(()=>{b.textContent='💾';b.disabled=false},1000)};
 src.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();save()}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});addEventListener('pagehide',()=>save());
-async function openFile(n){await save();const t=await api('file?name='+encodeURIComponent(n));cur=n;dirty=false;label();src.value=t;paint();$('#filepanel').classList.remove('on')}
+function suggest(n,t){if(!/\.py$/.test(n))return;$('#backend').value=/^\s*(import|from)\s+flet\b/m.test(t)?'flet':/^\s*(import|from)\s+toga\b/m.test(t)?'toga':'python'}
+async function openFile(n){await save();const t=await api('file?name='+encodeURIComponent(n));cur=n;dirty=false;label();src.value=t;paint();suggest(n,t);$('#filepanel').classList.remove('on')}
 async function files(){const f=await api('files');const box=$('#filelist');box.innerHTML='';f.forEach(n=>{const b=document.createElement('button');b.textContent=n;b.style.cssText='display:block;width:100%;text-align:left;margin-bottom:4px';b.onclick=()=>openFile(n).catch(e=>log('[open] '+e.message));box.appendChild(b)});return f}
 $('#filebtn').onclick=()=>$('#filepanel').classList.toggle('on');
 $('#create').onclick=async()=>{let n=$('#newname').value.trim();if(!n)return;if(!n.includes('.'))n+='.py';try{await post('new',{name:n,template:$('#tpl').value});$('#newname').value='';await files();await openFile(n)}catch(e){log('[new] '+e.message)}};
@@ -115,20 +142,60 @@ $('#open').onclick=()=>pickFrom('file','#open','Open file…');
 $('#openDir').onclick=()=>pickFrom('folder','#openDir','Open folder…');
 let armed=0;$('#del').onclick=async()=>{if(!cur)return;if(!armed){armed=1;$('#del').textContent='Tap again to delete '+cur;setTimeout(()=>{armed=0;$('#del').textContent='Delete current file'},3000);return}
  armed=0;$('#del').textContent='Delete current file';await api('file?name='+encodeURIComponent(cur),{method:'DELETE'});cur=null;const f=await files();if(f.length)openFile(f[0]);else{src.value='';paint()}};
+let bPath=null;const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function detect(){const d=await api('project/detect');
+ $('#b-folder').textContent='Folder: '+d.root+(d.writable?'':'  (read-only: allow Storage in Packages)');
+ $('#b-name').value=d.name;$('#b-id').value=d.app_id;$('#b-fw').value=d.framework;
+ $('#b-entry').innerHTML=d.entries.length?d.entries.map(e=>`<option${e===d.entry?' selected':''}>${esc(e)}</option>`).join(''):'<option value="">(no .py files)</option>';
+ $('#b-libs').value=d.libs.join('\n');$('#b-repo').value=d.repo;$('#b-priv').checked=d.private;
+ $('#b-warn').innerHTML=d.warnings.map(esc).join('<br>');$('#b-result').textContent=''}
+async function build(){try{const p=await api('project');if(p.path!==bPath){bPath=p.path;await detect()}await gh()}catch(e){log('[build] '+e.message)}}
+$('#b-redetect').onclick=()=>detect().catch(e=>log('[build] '+e.message));
+async function openUrl(u){try{await post('openurl',{url:u})}catch(e){log('[open] '+e.message);tab('console')}}
+async function gh(){const s=await api('github');
+ $('#b-gh').innerHTML=s.connected?`Connected as <b>${esc(s.user)}</b> <button id="b-forget">Forget token</button>`
+  :`<input type="password" id="b-token" placeholder="GitHub token (repo + workflow)" autocomplete="off"><button id="b-conn" style="margin-top:6px">Connect</button><div class="tag" style="margin-top:4px"><a href="#" id="b-newtok">Create a token</a> with the repo and workflow scopes, then paste it here.</div>`;
+ if(s.connected){$('#b-forget').onclick=async()=>{await post('github/forget');gh()}}
+ else{$('#b-conn').onclick=async()=>{const t=$('#b-token').value;$('#b-token').value='';try{await post('github/token',{token:t});gh()}catch(e){$('#b-result').textContent='⚠ '+e.message}};
+  $('#b-newtok').onclick=e=>{e.preventDefault();openUrl('https://github.com/settings/tokens/new?scopes=repo,workflow&description=PyForge')}}}
+function bopts(publish){return{name:$('#b-name').value.trim(),app_id:$('#b-id').value.trim(),framework:$('#b-fw').value,entry:$('#b-entry').value,
+ libs:$('#b-libs').value.split('\n').map(x=>x.trim()).filter(Boolean),repo:$('#b-repo').value.trim(),private:$('#b-priv').checked,publish}}
+function bresult(s,publish){const res=$('#b-result');if(s.error){res.textContent='⚠ '+s.error;return}
+ const r=s.report||{written:[],kept:[],warnings:[]};
+ let h='✓ Wrote '+r.written.length+' file(s)'+(r.kept.length?', kept '+r.kept.length+' of yours':'')+'.';
+ if(r.warnings.length)h+='<div class="tag">'+r.warnings.map(esc).join('<br>')+'</div>';
+ if(s.repo)h+=`<br>Uploaded to <b>${esc(s.repo)}</b>.<div style="display:flex;gap:6px;margin-top:6px"><button data-url="${esc(s.url)}" style="flex:1">Open repository</button><button data-url="${esc(s.actions)}" style="flex:1">Open build</button></div>`;
+ else if(!publish)h+='<br>Push the folder to GitHub to start a build.';
+ res.innerHTML=h;res.querySelectorAll('[data-url]').forEach(b=>b.onclick=()=>openUrl(b.dataset.url))}
+async function runBuild(publish){const res=$('#b-result'),btns=[$('#b-make'),$('#b-push')];btns.forEach(b=>b.disabled=true);res.textContent='Working…';
+ try{await save();await post('project/make',bopts(publish));let s;do{await sleep(800);s=await api('project/status');res.textContent=(s.step||'Working')+'…'}while(s.running);bresult(s,publish)}
+ catch(e){res.textContent='⚠ '+e.message}finally{btns.forEach(b=>b.disabled=false)}}
+$('#b-make').onclick=()=>runBuild(false);$('#b-push').onclick=()=>runBuild(true);
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
-function tab(t){document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x.dataset.t===t));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===t));if(t==='pkgs')pkgs()}
-function log(s){logLines.push(s);render()}function render(){const el=$('#log');const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-30;el.textContent=logLines.slice(-800).join('\n');if(atEnd)el.scrollTop=el.scrollHeight}
+function tab(t){document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x.dataset.t===t));document.querySelector('nav [data-t="'+t+'"]').classList.remove('dot');document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===t));if(t==='pkgs')pkgs();if(t==='build')build()}
+function log(s){logLines.push(s);render()}function render(){const el=$('#log');const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-30;el.textContent=logLines.slice(-800).concat(logTail?[logTail]:[]).join('\n');if(atEnd)el.scrollTop=el.scrollHeight}
 $('#clr').onclick=async()=>{await post('clearlog');logLines=[];render()};
 let stuck=false;function resetStop(){stuck=false;$('#stop').textContent='■'}
-$('#run').onclick=async()=>{resetStop();await save();$('#fr').hidden=true;$('#fr').src='about:blank';lastUrl=null;try{await post('run',{name:cur,backend:$('#backend').value});$('#ph').textContent='Starting…';tab($('#backend').value==='flet'?'preview':'console')}catch(e){log('[run] '+e.message);tab('console')}};
+$('#run').onclick=async()=>{resetStop();await save();$('#fr').hidden=true;$('#fr').src='about:blank';lastUrl=null;gSig='';shownOnce=false;$('#gal').innerHTML='';$('#gal').hidden=true;$('#ph').hidden=false;try{const be=$('#backend').value;await post('run',{name:cur,backend:be});$('#ph').textContent=be==='python'?'Pictures from plt.show(), cv2.imshow() or saved image files appear here.':'Starting…';tab($('#backend').value==='flet'?'preview':'console')}catch(e){log('[run] '+e.message);tab('console')}};
 $('#stop').onclick=async()=>{const b=$('#stop');
  if(stuck){$('#ph').hidden=false;$('#ph').textContent='Restarting PyForge…';try{await post('restart')}catch(e){log('[restart] '+e.message);tab('console')}return}
  b.disabled=true;
  try{const r=await post('stop');$('#fr').hidden=true;$('#ph').hidden=false;
   if(r.stuck){stuck=true;b.textContent='↻';$('#ph').textContent=r.stuck+' thread(s) would not stop. Tap ↻ to restart PyForge.'}else $('#ph').textContent='Stopped.'}
  catch(e){log('[stop] '+e.message)}finally{b.disabled=false}};
-async function poll(){try{const l=await api('log?since='+logPos);logPos=l.next;if(l.lines.length){logLines.push(...l.lines);render()}
- const s=await api('state');if(s.url&&s.url!==lastUrl){lastUrl=s.url;$('#fr').src=s.url;$('#fr').hidden=false;$('#ph').hidden=true}
+function gallery(o){const g=$('#gal');g.innerHTML=o.map(x=>`<figure><figcaption>${esc(x.title)}</figcaption><img src="/api/output?id=${x.id}&rev=${x.rev}"></figure>`).join('');
+ g.hidden=!o.length;$('#fr').hidden=true;$('#ph').hidden=o.length>0}
+async function sendStdin(){const el=$('#stdin');const t=el.value;el.value='';try{await post('stdin',{text:t})}catch(e){log('[input] '+e.message)}}
+$('#stdin-send').onclick=sendStdin;$('#stdin').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendStdin()}});
+async function poll(){try{const l=await api('log?since='+logPos);logPos=l.next;const tail=l.partial||'';const ch=l.lines.length>0||tail!==logTail;logTail=tail;if(l.lines.length)logLines.push(...l.lines);if(ch)render();
+ const s=await api('state');
+ $('#stdin-row').style.display=s.waiting_input?'flex':'none';
+ if(s.waiting_input&&!wasWaiting){tab('console');setTimeout(()=>$('#stdin').focus(),100)}wasWaiting=!!s.waiting_input;
+ if(s.backend==='python'){const o=await api('outputs');const sig=o.map(x=>x.id+':'+x.rev).join(',');
+  if(sig!==gSig){gSig=sig;gallery(o);
+   if(o.length&&!shownOnce&&$('#console').classList.contains('on')){shownOnce=true;tab('preview')}
+   else if(o.length&&!$('#preview').classList.contains('on'))document.querySelector('nav [data-t="preview"]').classList.add('dot')}}
+ if(s.url&&s.url!==lastUrl){lastUrl=s.url;$('#fr').src=s.url;$('#fr').hidden=false;$('#ph').hidden=true}
  if(!s.running&&s.error&&$('#ph').textContent==='Starting…')$('#ph').textContent='Failed: '+s.error}catch(e){}setTimeout(poll,800)}
 async function perms(){try{const d=await api('permissions');$('#perm-list').innerHTML=d.map(p=>`<div class="row"><span>${esc(p.label)} <span class="tag">${p.granted===null?'n/a':p.granted?'allowed':'not allowed'}</span></span>${p.granted===false?`<button data-perm="${p.id}">Allow</button>`:''}</div>`).join('');
  document.querySelectorAll('[data-perm]').forEach(b=>b.onclick=()=>askPerm(b.dataset.perm))}catch(e){}}

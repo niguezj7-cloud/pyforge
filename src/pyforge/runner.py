@@ -1,15 +1,18 @@
-"""Runs the user's script with one of the preview backends (flet, toga)."""
+"""Runs the user's script with one of the backends: plain Python (console + pictures), Flet or Toga."""
 import asyncio
+import builtins
 import contextlib
 import importlib
+import io
 import os
+import queue
 import socket
 import sys
 import threading
 import time
 import traceback
 
-from . import paths, procs
+from . import display, paths, procs
 
 
 def _free_port():
@@ -19,13 +22,16 @@ def _free_port():
 
 
 class Runner:
-    BACKENDS = ("flet", "toga")
+    BACKENDS = ("python", "flet", "toga")
 
     def __init__(self, log, host=None):
         self.log = log
         self.host = host  # object with call_ui(fn), show_toga(build), show_ide()
         self.state = {"running": False, "backend": None, "script": None, "url": None, "error": None,
-                      "stuck": 0}
+                      "stuck": 0, "waiting_input": False}
+        self._stdin_q = queue.Queue()
+        self._saved_io = None
+        self._stopping = False
         self._threads_before = procs.thread_idents()
         self._procs_before = procs.descendants()
         self._server = None
@@ -44,14 +50,17 @@ class Runner:
             raise FileNotFoundError(script)
         self.stop()
         with self._lock:
-            self.state.update(running=True, backend=backend, script=script, url=None, error=None, stuck=0)
+            self.state.update(running=True, backend=backend, script=script, url=None, error=None, stuck=0,
+                              waiting_input=False)
+            self._stopping = False
+            display.clear()
             # snapshot what already exists so Stop only kills what the script starts
             self._threads_before = procs.thread_idents()
             self._procs_before = procs.descendants()
             self._prepare_paths(path)
             self._purge_user_modules()
             self.log.info(f"--- running {script} [{backend}] ---")
-            target = self._run_flet if backend == "flet" else self._run_toga
+            target = {"python": self._run_python, "flet": self._run_flet, "toga": self._run_toga}[backend]
             self._thread = threading.Thread(target=target, args=(path,), daemon=True, name="pyforge-run")
             self._thread.start()
 
@@ -61,6 +70,7 @@ class Runner:
         Returns the number of threads that would not die (0 = clean stop).
         """
         was_running = self.state["running"]
+        self._stopping = True
         with self._lock:
             srv, th = self._server, self._thread
             self._server = None
@@ -86,7 +96,8 @@ class Runner:
         if stuck:
             self.log.info(f"{len(stuck)} thread(s) did not stop (blocked in native code). "
                           "Tap the restart button to close PyForge completely.")
-        self.state.update(running=False, url=None, stuck=len(stuck))
+        self._restore_io()
+        self.state.update(running=False, url=None, stuck=len(stuck), waiting_input=False)
         return len(stuck)
 
     # ------------------------------------------------------------ helpers
@@ -130,14 +141,91 @@ class Runner:
                 self.log.info(hint)
         self.state.update(running=False, error=msg or "script failed (see console)")
 
-    @staticmethod
-    def extension_hint(exc):
-        """Flet extensions (flet_map, flet_ads, ...) are ordinary pure-Python wheels: no rebuild needed."""
-        name = getattr(exc, "name", None) or ""
-        if isinstance(exc, ModuleNotFoundError) and name.startswith("flet_"):
-            pkg = name.split(".")[0].replace("_", "-")
-            return f"Hint: install '{pkg}' from the Packages tab, then press Run again (no rebuild needed)."
+    LIB_HINTS = {"cv2": "opencv-python", "PIL": "pillow", "numpy": "numpy", "matplotlib": "matplotlib",
+                 "scipy": "scipy", "pandas": "pandas"}
+
+    @classmethod
+    def extension_hint(cls, exc):
+        """A suggestion for common failures: Flet extensions, desktop-only modules, missing data libraries."""
+        name = (getattr(exc, "name", None) or "").split(".")[0]
+        if isinstance(exc, ModuleNotFoundError):
+            if name.startswith("flet_"):
+                pkg = name.replace("_", "-")
+                return f"Hint: install '{pkg}' from the Packages tab, then press Run again (no rebuild needed)."
+            if name in ("tkinter", "_tkinter", "turtle"):
+                return "Hint: tkinter and turtle don't exist on Android. Build the interface with Flet or Toga."
+            if name in cls.LIB_HINTS:
+                return (f"Hint: '{cls.LIB_HINTS[name]}' isn't bundled in this build. Try installing it from the "
+                        "Packages tab (needs an Android wheel), or add it to pyproject.toml and rebuild.")
+        if isinstance(exc, FileNotFoundError) and "mpl-data" in str(exc):
+            return ("Hint: matplotlib can't find its data files. Rebuild with extractPackages for matplotlib "
+                    "(see README, 'Pictures and plots').")
         return None
+
+    # ------------------------------------------------------------- python
+    def _install_io(self):
+        """Make input() and sys.stdin read from the Console tab while a plain script runs."""
+        self._stdin_q = queue.Queue()
+        if self._saved_io is None:
+            self._saved_io = (builtins.input, sys.stdin)
+        builtins.input = self._input
+        sys.stdin = _Stdin(self)
+
+    def _restore_io(self):
+        if self._saved_io is not None:
+            builtins.input, sys.stdin = self._saved_io
+            self._saved_io = None
+        self.state["waiting_input"] = False
+
+    def _read_line(self):
+        self.state["waiting_input"] = True
+        try:
+            while True:
+                try:
+                    return self._stdin_q.get(timeout=0.2)  # short waits so Stop can interrupt us
+                except queue.Empty:
+                    continue
+        finally:
+            self.state["waiting_input"] = False
+
+    def _input(self, prompt=""):
+        sys.stdout.write(str(prompt))
+        self.log.flush_partial()
+        return self._read_line()
+
+    def send_input(self, text):
+        if not self.state["waiting_input"]:
+            raise ValueError("The script isn't waiting for input")
+        self.log.info("> " + text)
+        self._stdin_q.put(text)
+
+    def _run_python(self, path):
+        before = display.snapshot_images(paths.root())
+        self._install_io()
+        sys.argv = [str(path)]
+        failed = False
+        try:
+            try:
+                self._exec(path)
+            except SystemExit as e:
+                if not self._stopping and e.code not in (None, 0):
+                    self.log.info(f"--- exited with code {e.code} ---")
+            except BaseException:
+                failed = True
+                self._fail()
+        finally:
+            self._restore_io()
+            try:
+                display.collect_new_images(paths.root(), before)
+            except Exception:
+                pass
+        if not failed and not self._stopping:
+            extra = [t for t in threading.enumerate() if t.ident not in self._threads_before
+                     and not procs._is_protected(t) and t.is_alive()]
+            self.log.info("--- finished ---" + (f" ({len(extra)} background thread(s) still running; "
+                                                  "tap Stop to end them)" if extra else ""))
+        if not failed:
+            self.state.update(running=False)
 
     # --------------------------------------------------------------- flet
     def _run_flet(self, path):
@@ -246,3 +334,28 @@ class Runner:
                 self.host.show_ide()
 
         self.host.call_ui(show)
+
+
+class _Stdin(io.TextIOBase):
+    """sys.stdin replacement: each readline() waits for a line typed in the Console tab."""
+
+    def __init__(self, runner):
+        self._runner = runner
+
+    def readable(self):
+        return True
+
+    def isatty(self):
+        return False
+
+    def readline(self, size=-1):
+        return self._runner._read_line() + "\n"
+
+    def read(self, size=-1):
+        return self.readline(size)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self.readline()

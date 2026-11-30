@@ -7,7 +7,7 @@ import toga
 from toga.style import Pack
 from toga.style.pack import COLUMN
 
-from . import filepick, logbuf, paths, pkgmgr, runner as runner_mod, server
+from . import display, filepick, logbuf, paths, pkgmgr, runner as runner_mod, server
 
 
 class PyForge(toga.App):
@@ -19,6 +19,10 @@ class PyForge(toga.App):
             sys.path.insert(0, compat)  # provides `jnius` and `android`
         # plyer decides "am I on Android?" from this variable
         os.environ.setdefault("ANDROID_ARGUMENT", str(paths.home()))
+        # matplotlib: headless backend and a writable config folder (plt.show is redirected to the Preview tab)
+        os.environ.setdefault("MPLBACKEND", "agg")
+        os.environ.setdefault("MPLCONFIGDIR", str(paths.home() / "mpl"))
+        display.install_hooks()
         import _pyforge_bridge
         _pyforge_bridge.set_app(self)
 
@@ -74,6 +78,16 @@ class PyForge(toga.App):
         except Exception as e:  # noqa
             self.log.info(f"[open] {type(e).__name__}: {e}")
             self.pick = {"pending": False, "files": [], "error": str(e)}
+
+    def open_url(self, url):
+        """Open a link in the phone's browser (the IDE page itself must never navigate away)."""
+        def go():
+            from java import jclass
+            Intent, Uri = jclass("android.content.Intent"), jclass("android.net.Uri")
+            intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            intent.addFlags(0x10000000)  # NEW_TASK
+            self._impl.native.startActivity(intent)
+        self.call_ui(go)
 
     # ---- last resort for Stop: relaunch the whole app (kills every thread and process)
     def restart(self):
