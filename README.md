@@ -37,6 +37,20 @@ Locally: `pip install briefcase && briefcase package android -p debug-apk`.
 - **Permissions**: camera, microphone, notifications, media and storage are declared in
   `pyproject.toml`; allow them at runtime from *Packages → Android permissions*.
 
+## Export to GitHub
+*Packages -> Export to GitHub (APK build)* writes a zip containing your active project, a `pyproject.toml`
+and `.github/workflows/build-apk.yml`. Pick the app name, framework (Flet: `flet build apk`; Toga:
+Briefcase), entry file and Android permissions, then choose where to save the zip (Android's save dialog,
+no storage permission needed). Unzip, push to a GitHub repo, and run the **Build APK** action; the APK is
+the `apk` artifact.
+- Dependencies are detected from imports, `requirements.txt` and the Packages tab; edit `pyproject.toml`
+  if the build complains.
+- Toga entry files must define `build(app)`; a generated `__main__.py` turns it into the main window.
+- Only the project's own files are exported (hidden files, `__pycache__`, `build`, `dist`, `venv` skipped;
+  max 3000 files / 100 MB).
+- The generated build config follows the documented Flet and Briefcase formats but could not be test-built
+  here, so expect to fix small things from the Actions log on the first run.
+
 ## Flet extensions
 `flet-map`, `flet-permission-handler` and `flet-ads` are bundled. Any other `flet-*` extension is a
 pure-Python wheel, so install it from the Packages tab and press Run; no rebuild. A failed
@@ -59,31 +73,3 @@ Kivy is not included: it needs an SDL/OpenGL runtime that Chaquopy doesn't provi
 
 ## Tests
 `python -m unittest discover -s tests -v` (desktop, no Android needed).
-
-## Make project (Build tab)
-Turns the opened folder into a GitHub project that builds an APK:
-- Detects Flet, Toga or Kivy from your imports, plus the libraries you use, and writes the build
-  config (`pyproject.toml` for Flet/Toga, `buildozer.spec` for Kivy), a **Build APK** workflow,
-  `.gitignore` and `README.md`. Files you wrote yourself are never overwritten; a workflow of yours
-  in `.github/workflows` means no new one is added.
-- Toga projects are packaged from `src/<name>/` (a copy of your files plus a launcher that runs your
-  `build(app)` or `main()`); tap Make project again to refresh the copy.
-- **Upload to GitHub** creates the repository (or adds a commit to an existing one) through the
-  GitHub API using a token with the `repo` and `workflow` scopes, kept in app-private storage.
-  Hidden files, `build/`, `dist/`, keys and APKs are not uploaded.
-- jnius/android/plyer only work in Kivy builds; PyForge's compatibility layer isn't included in the others.
-
-Untested on GitHub's runners: the generated workflows (especially `flet build apk` and Buildozer).
-
-## Plain Python, plots and pictures
-Pick **Python** in the toolbar (chosen automatically for files that don't import Flet or Toga) to run any script:
-- `print()` goes to the Console. `input()` and `sys.stdin.readline()` show an input box under the Console.
-- `plt.show()`, `fig.show()`, `cv2.imshow()` and `PIL.Image.show()` don't open windows on Android; the
-  pictures appear in the **Preview** tab instead. Image files the script saves (`plt.savefig`, `cv2.imwrite`)
-  are added too. `from pyforge import show` displays numpy/OpenCV arrays (BGR; `bgr=False` for RGB).
-- `cv2.waitKey()` returns immediately and OpenCV windows are no-ops, so scripts don't hang.
-- numpy, pillow, matplotlib and opencv-python are bundled at build time (Android wheels from Chaquopy).
-  Not available: tkinter/turtle (use Flet or Toga) and the camera through `cv2.VideoCapture`.
-- If matplotlib fails with a missing `mpl-data` file, the package must be extracted at install time:
-  add to `pyproject.toml` under the Android section
-  `build_gradle_extra_content = "android.defaultConfig.python { extractPackages 'matplotlib' }"` and rebuild.

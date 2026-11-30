@@ -15,39 +15,14 @@ class LogBuffer:
         if not s:
             return 0
         with self.lock:
-            text = self.partial + s
-            *done, self.partial = text.split("\n")
-            for seg in done:
-                self._add(self._visible(seg, True))
-            if len(self.partial) > 4096:  # endless progress bar: keep only what is still visible
-                self.partial = self._visible(self.partial)
+            self.partial += s
+            *done, self.partial = self.partial.split("\n")
+            self.lines.extend(done)
+            extra = len(self.lines) - self.cap
+            if extra > 0:
+                del self.lines[:extra]
+                self.base += extra
         return len(s)
-
-    @staticmethod
-    def _visible(seg, line_end=False):
-        """What a terminal would show: text after the last carriage return (progress bars)."""
-        if seg.endswith("\r"):
-            seg = seg[:-1]
-        return seg.rsplit("\r", 1)[-1]
-
-    def _add(self, line):
-        self.lines.append(line)
-        extra = len(self.lines) - self.cap
-        if extra > 0:
-            del self.lines[:extra]
-            self.base += extra
-
-    def tail(self):
-        """The unfinished last line (prompts, progress bars), or ''."""
-        with self.lock:
-            return self._visible(self.partial)
-
-    def flush_partial(self):
-        """Turn an unfinished line (an input() prompt) into a real line."""
-        with self.lock:
-            if self.partial:
-                self._add(self._visible(self.partial))
-                self.partial = ""
 
     def flush(self):
         pass
