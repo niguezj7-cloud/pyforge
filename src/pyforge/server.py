@@ -12,13 +12,50 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import exporter, paths, perms, pkgmgr
+from . import display, ghpush, paths, perms, pkgmgr, projectgen
 from .templates import TEMPLATES
 
 STATIC = Path(__file__).parent / "static"
 NAME_RE = re.compile(r"^[\w][\w\-. ]{0,63}$")
 MAX_BODY = 2_000_000
-BUNDLED = ("flet", "flet-map", "flet-permission-handler", "flet-ads", "plyer", "toga-android", "uvicorn", "fastapi")
+BUNDLED = ("flet", "flet-web", "websockets", "flet-map", "flet-permission-handler", "flet-ads", "plyer", "numpy", "pillow", "matplotlib",
+           "opencv-python", "toga-android", "uvicorn", "fastapi")
+
+
+BUILD = {"running": False, "step": "", "error": None, "report": None, "repo": None, "url": None, "actions": None}
+BUILD_LOCK = threading.Lock()
+
+
+def _make_project(opts, log):
+    """Background job: write the build files, then optionally create the GitHub repo and upload."""
+    root = paths.root()
+    try:
+        log.info(f"[project] {root}")
+        BUILD.update(step="Writing project files")
+        report = projectgen.generate(root, opts)
+        for rel in report["written"]:
+            log.info(f"[project] wrote {rel}")
+        for rel in report["kept"]:
+            log.info(f"[project] kept your existing {rel}")
+        for w in report["warnings"]:
+            log.info(f"[project] note: {w}")
+        BUILD["report"] = report
+        if opts.get("publish"):
+            BUILD.update(step="Uploading to GitHub")
+            files = projectgen.collect_files(root)
+            res = ghpush.publish(files, str(opts.get("repo", "")).strip(), bool(opts.get("private", True)),
+                                 f"Update {opts.get('name', 'app')} from PyForge", log)
+            BUILD.update(repo=res["repo"], url=res["url"], actions=res["actions"])
+            BUILD.update(step="Waiting for the build to start")
+            run_url = ghpush.latest_run(res["repo"], res["commit"], log)
+            if run_url:
+                BUILD["actions"] = run_url
+        log.info("[project] done")
+    except Exception as e:  # noqa
+        BUILD["error"] = str(e)
+        log.info(f"[project] failed: {e}")
+    finally:
+        BUILD.update(running=False, step="")
 
 
 def _version(dist):
@@ -98,7 +135,7 @@ def make_handler(runner, log, token):
                 if not u.path.startswith("/api/"):
                     return self._send(404, {"error": "not found"})
                 self._api(method, u.path[5:], q)
-            except (ValueError, FileNotFoundError, pkgmgr.InstallError) as e:
+            except (ValueError, FileNotFoundError, pkgmgr.InstallError, ghpush.GitHubError) as e:
                 self._send(400, {"error": str(e)})
             except Exception as e:  # noqa
                 log.info(f"[server] {type(e).__name__}: {e}")
@@ -172,14 +209,38 @@ def make_handler(runner, log, token):
                         raise ValueError("bad pick request")
                     host.pick_files(kind, mode)
                 return self._send(200, dict(host.pick))
-            if route == "export":
+            if route == "project/detect" and method == "GET":
+                return self._send(200, projectgen.detect(paths.root()))
+            if route == "project/make" and method == "POST":
+                opts = self._json()
+                with BUILD_LOCK:
+                    if BUILD["running"]:
+                        raise ValueError("A project build is already running")
+                    BUILD.update(running=True, step="Starting", error=None, report=None, repo=None, url=None, actions=None)
+                threading.Thread(target=_make_project, args=(opts, log), daemon=True, name="pyforge-make").start()
+                return self._send(200, {"ok": True})
+            if route == "project/status" and method == "GET":
+                return self._send(200, dict(BUILD))
+            if route == "github" and method == "GET":
+                return self._send(200, ghpush.status())
+            if route == "github/token" and method == "POST":
+                try:
+                    user = ghpush.connect(self._json().get("token", ""))
+                except ghpush.GitHubError as e:
+                    raise ValueError(str(e))
+                return self._send(200, {"connected": True, "user": user})
+            if route == "github/forget" and method == "POST":
+                ghpush.forget()
+                return self._send(200, {"connected": False, "user": None})
+            if route == "openurl" and method == "POST":
+                url = str(self._json().get("url", ""))
                 host = getattr(runner, "host", None)
-                if not hasattr(host, "export_project"):
-                    raise ValueError("export is only available on Android")
-                if method == "POST":
-                    installed = [p["name"] for p in pkgmgr.list_installed() if p.get("requested")]
-                    host.export_project(exporter.options(paths.root(), self._json(), installed))
-                return self._send(200, dict(host.export_state))
+                if not re.match(r"^https://github\.com/[A-Za-z0-9._/?=&%,\-#]*$", url):
+                    raise ValueError("only github.com links can be opened")
+                if not hasattr(host, "open_url"):
+                    raise ValueError("opening links is only available on Android")
+                host.open_url(url)
+                return self._send(200, {"ok": True})
             if route == "permissions" and method == "GET":
                 return self._send(200, perms.snapshot())
             if route == "permissions/request" and method == "POST":
@@ -193,7 +254,20 @@ def make_handler(runner, log, token):
                 return self._send(200, {"ok": True})
             if route == "log":
                 nxt, lines = log.read(int((q.get("since") or ["0"])[0]))
-                return self._send(200, {"next": nxt, "lines": lines})
+                return self._send(200, {"next": nxt, "lines": lines, "partial": log.tail()})
+            if route == "outputs" and method == "GET":
+                return self._send(200, display.listing())
+            if route == "output" and method == "GET":
+                try:
+                    item = display.get(int((q.get("id") or ["0"])[0]))
+                except ValueError:
+                    item = None
+                if item is None:
+                    raise FileNotFoundError("no such picture")
+                return self._send(200, item[1], item[0])
+            if route == "stdin" and method == "POST":
+                runner.send_input(str(self._json().get("text", ""))[:10000])
+                return self._send(200, {"ok": True})
             if route == "clearlog" and method == "POST":
                 log.clear()
                 return self._send(200, {"ok": True})

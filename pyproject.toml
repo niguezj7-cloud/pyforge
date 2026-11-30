@@ -7,8 +7,8 @@ bundle = "dev.pyforge"
 version = "0.1.0"
 url = "https://example.com/pyforge"
 license.file = "LICENSE"
-author = "Diab Amos"
-author_email = "realcoder70@gmail.com"
+author = "Your Name"
+author_email = "you@example.com"
 
 [tool.briefcase.app.pyforge]
 formal_name = "PyForge"
@@ -16,12 +16,15 @@ description = "Python editor with live Flet and Toga previews"
 sources = ["src/pyforge"]
 # Bundled at build time. Flet's own dependency tree is the biggest unknown:
 # if the build fails resolving it, pin a Flet version here.
+# flet-web (Flet's web client) and websockets (uvicorn's WebSocket support) are needed for the live preview.
 # flet-map / flet-permission-handler / flet-ads are bundled so `import flet_map` etc. work offline;
 # they can also be installed later from the Packages tab without rebuilding.
-requires = ["flet", "flet-map", "flet-permission-handler", "flet-ads", "uvicorn", "fastapi", "plyer", "packaging"]
+requires = ["flet", "flet-web", "websockets", "flet-map", "flet-permission-handler", "flet-ads", "uvicorn", "fastapi", "plyer", "packaging"]
 
 [tool.briefcase.app.pyforge.android]
-requires = ["toga-android>=0.4.8"]
+# numpy, pillow, matplotlib and opencv-python come from Chaquopy's Android wheel index (they add
+# roughly 60-80 MB). If a build fails resolving one of them, delete that name from this list.
+requires = ["toga-android>=0.4.8", "numpy", "pillow", "matplotlib"]
 # arm64 only keeps the APK small. Add "x86_64" to run in the emulator.
 android_abis = ["arm64-v8a"]
 # The IDE page and Flet previews are served from http://127.0.0.1 inside the WebView.
