@@ -9,9 +9,12 @@ import os
 import signal
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 # Threads PyForge itself owns; never touched by Stop.
-PROTECTED_PREFIXES = ("pyforge-http", "pyforge-pip", "pyforge-announce")
+PROTECTED_PREFIXES = ("pyforge-http", "pyforge-pip", "pyforge-announce", "pyforge-term", "pyforge-exec", "asyncio_")
+# PyForge's own blocking work (file picker copies, zip export) runs here so Stop never touches it.
+EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pyforge-exec")
 
 
 def _children_map():

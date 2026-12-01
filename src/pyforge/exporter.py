@@ -75,7 +75,7 @@ def project_files(root):
 
 def detect_dependencies(files, requirements_text="", installed=()):
     """Third-party packages a project needs: from its imports, requirements.txt and PyForge's own
-    Packages tab. Always a best guess; the exported pyproject.toml is meant to be edited."""
+    Pip screen. Always a best guess; the exported pyproject.toml is meant to be edited."""
     local = set()
     for rel, _ in files:
         parts = rel.split("/")
@@ -147,7 +147,7 @@ def _flet_toml(name, slug, entry, deps, perms):
              'requires-python = ">=3.10"', "dependencies = ["]
     lines += [f"  {_q(d)}," for d in ["flet"] + deps]
     lines += ["]", "",
-              "# Dependencies above were detected from your imports and PyForge's Packages tab.",
+              "# Dependencies above were detected from your imports and PyForge's Pip screen.",
               "# Edit them if the build complains about a missing or unsupported package.", "",
               "[tool.flet]", 'org = "dev.pyforge.export"', f"product = {_q(name)}", 'company = "PyForge"',
               'copyright = "Exported from PyForge"', "", "[tool.flet.app]", 'path = "src"']

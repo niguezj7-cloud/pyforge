@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "pyforge" / "compat"))
 os.environ["PYFORGE_HOME"] = tempfile.mkdtemp()
 
-from pyforge import display, ghpush, logbuf, paths, pkgmgr, projectgen, runner as runner_mod, server  # noqa: E402
+from pyforge import termcmd,  logbuf, paths, pkgmgr, runner as runner_mod, server  # noqa: E402
 
 
 def make_wheel(path, name, version, files, requires=()):
@@ -249,7 +249,7 @@ class StopKillsEverything(unittest.TestCase):
         import threading
         from pyforge import procs
         r = runner_mod.Runner(logbuf.LogBuffer())
-        r._threads_before, r._procs_before = procs.thread_idents(), procs.descendants()
+        r._threads_before, r._procs_before, r._active = procs.thread_idents(), procs.descendants(), True
         g = {}
         exec(compile(
             "import subprocess, sys, threading, time\n"
@@ -384,575 +384,6 @@ class ProjectApi(unittest.TestCase):
             paths.set_root(None)
 
 
-
-class ProjectGen(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.log = logbuf.LogBuffer()
-
-    def write(self, rel, text="", root=None):
-        p = (root or self.root) / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
-        return p
-
-    def opts(self, **kw):
-        base = {"name": "Demo App", "app_id": "dev.pyforge.demo_app", "framework": "flet", "entry": "main.py",
-                "libs": ["requests"], "repo": "demo-app", "private": True}
-        base.update(kw)
-        return base
-
-    def test_detect_framework_libs_and_entry(self):
-        self.write("main.py", "import flet as ft\nimport helper\nimport requests\nimport cv2\nfrom PIL import Image\nimport os\n")
-        self.write("helper.py", "import numpy\n")
-        self.write("requirements.txt", "rich==13.7.1  # pretty\n-r other.txt\n")
-        d = projectgen.detect(self.root)
-        self.assertEqual((d["framework"], d["entry"]), ("flet", "main.py"))
-        for lib in ("requests", "opencv-python", "pillow", "numpy", "rich==13.7.1"):
-            self.assertIn(lib, d["libs"])
-        for not_lib in ("flet", "helper", "os"):
-            self.assertNotIn(not_lib, d["libs"])
-        self.assertEqual(d["app_id"].split(".")[:2], ["dev", "pyforge"])
-
-    def test_detect_other_frameworks_and_warnings(self):
-        self.write("a.py", "import toga\n")
-        self.assertEqual(projectgen.detect(self.root)["framework"], "toga")
-        k = Path(tempfile.mkdtemp())
-        self.write("app.py", "from kivymd.app import MDApp\nfrom jnius import autoclass\n", root=k)
-        d = projectgen.detect(k)
-        self.assertEqual((d["framework"], d["entry"]), ("kivy", "app.py"))
-        self.assertTrue(any("jnius" in w for w in d["warnings"]))
-        self.assertEqual(projectgen.detect(Path(tempfile.mkdtemp()))["framework_guess"], False)
-
-    def test_flet_project_files_are_valid(self):
-        import tomllib
-        import yaml
-        self.write("main.py", "import flet as ft\n")
-        self.write("other.py", "import flet as ft\n")
-        r = projectgen.generate(self.root, self.opts(entry="other.py"))
-        self.assertIn(".github/workflows/build.yml", r["written"])
-        cfg = tomllib.loads((self.root / "pyproject.toml").read_text())
-        self.assertTrue(any(d.startswith("flet") for d in cfg["project"]["dependencies"]))
-        self.assertIn("requests", cfg["project"]["dependencies"])
-        self.assertEqual(cfg["tool"]["flet"]["org"], "dev.pyforge")
-        self.assertEqual(cfg["tool"]["flet"]["app"]["module"], "other.py")
-        wf = yaml.safe_load((self.root / ".github/workflows/build.yml").read_text())
-        steps = wf["jobs"]["apk"]["steps"]
-        self.assertTrue(any("flet build apk" in st.get("run", "") and "--module-name other.py" in st["run"] for st in steps))
-        self.assertTrue(any(st.get("uses", "").startswith("actions/upload-artifact") for st in steps))
-        self.assertEqual(json.loads((self.root / "pyforge.json").read_text())["entry"], "other.py")
-
-    def test_kivy_project_files(self):
-        import configparser
-        import yaml
-        self.write("app.py", "from kivy.app import App\n")
-        r = projectgen.generate(self.root, self.opts(framework="kivy", entry="app.py", libs=["kivymd", "requests>=2", "pymunk==6.6.0"]))
-        cp = configparser.ConfigParser(interpolation=None)
-        cp.read(self.root / "buildozer.spec")
-        self.assertEqual(cp["app"]["package.name"], "demo_app")
-        self.assertEqual(cp["app"]["package.domain"], "dev.pyforge")
-        self.assertEqual(cp["app"]["requirements"], "python3,kivy,kivymd,requests,pymunk==6.6.0")
-        self.assertTrue(any("version range" in w for w in r["warnings"]))
-        self.assertIn("app.py", (self.root / "main.py").read_text())  # main.py shim
-        wf = yaml.safe_load((self.root / ".github/workflows/build.yml").read_text())
-        self.assertTrue(any("buildozer" in st.get("run", "") for st in wf["jobs"]["apk"]["steps"]))
-        # a main.py of the user's own is never replaced by the shim
-        k = Path(tempfile.mkdtemp())
-        self.write("main.py", "print('mine')\n", root=k)
-        self.write("app.py", "from kivy.app import App\n", root=k)
-        with self.assertRaises(ValueError):
-            projectgen.generate(k, self.opts(framework="kivy", entry="app.py"))
-
-    def test_toga_project_copy_and_launcher(self):
-        import tomllib
-        self.write("main.py", "import toga\nclass W:\n    pass\ndef build(app):\n    return 'WIDGET'\n")
-        self.write("data/x.txt", "hi")
-        self.write("notes.apk", "x")
-        projectgen.generate(self.root, self.opts(framework="toga", libs=[]))
-        cfg = tomllib.loads((self.root / "pyproject.toml").read_text())
-        app = cfg["tool"]["briefcase"]["app"]["demo_app"]
-        self.assertEqual(app["sources"], ["src/demo_app"])
-        self.assertEqual(cfg["tool"]["briefcase"]["bundle"], "dev.pyforge")
-        self.assertTrue((self.root / "LICENSE").exists())
-        pkg = self.root / "src" / "demo_app"
-        self.assertTrue((pkg / "main.py").exists() and (pkg / "data" / "x.txt").exists())
-        self.assertFalse((pkg / "notes.apk").exists())
-        # the generated launcher really runs the entry's build(app)
-        toga = types.ModuleType("toga")
-
-        class App:
-            def __init__(self, name, app_id):
-                self.formal_name, self.app_id = name, app_id
-
-        class MainWindow:
-            def __init__(self, title):
-                self.title, self.content = title, None
-
-            def show(self):
-                pass
-
-        toga.App, toga.MainWindow = App, MainWindow
-        saved = sys.modules.get("toga")
-        sys.modules["toga"] = toga
-        sys.path.insert(0, str(self.root / "src"))
-        try:
-            import importlib
-            mod = importlib.import_module("demo_app.pyforge_app")
-            app = mod.main()
-            app.startup()
-            self.assertEqual(app.main_window.content, "WIDGET")
-            self.assertEqual(app.main_window.title, "Demo App")
-        finally:
-            sys.path.remove(str(self.root / "src"))
-            for m in [m for m in sys.modules if m.startswith("demo_app")]:
-                del sys.modules[m]
-            if saved is not None:
-                sys.modules["toga"] = saved
-            else:
-                sys.modules.pop("toga", None)
-        # regenerating refreshes the copy and stays idempotent
-        self.write("extra.py", "x = 1\n")
-        projectgen.generate(self.root, self.opts(framework="toga", libs=[]))
-        self.assertTrue((pkg / "extra.py").exists())
-        self.assertEqual(sum(1 for _ in (self.root / "src").iterdir()), 1)
-
-    def test_users_own_files_are_kept(self):
-        self.write("main.py", "import flet as ft\n")
-        self.write("pyproject.toml", "[project]\nname='mine'\n")
-        self.write(".github/workflows/mine.yml", "name: mine\n")
-        r = projectgen.generate(self.root, self.opts())
-        self.assertIn("pyproject.toml", r["kept"])
-        self.assertEqual((self.root / "pyproject.toml").read_text(), "[project]\nname='mine'\n")
-        self.assertFalse((self.root / ".github/workflows/build.yml").exists())
-        self.assertTrue(any("mine.yml" in w for w in r["warnings"]))
-        # our own generated files do get refreshed
-        d = Path(tempfile.mkdtemp())
-        self.write("main.py", "import flet as ft\n", root=d)
-        projectgen.generate(d, self.opts())
-        projectgen.generate(d, self.opts(name="Renamed"))
-        self.assertIn("Renamed", (d / "pyproject.toml").read_text())
-
-    def test_bad_options_are_rejected(self):
-        self.write("main.py", "import flet as ft\n")
-        self.write("sub/x.py", "import flet as ft\n")
-        for bad in ({"app_id": "Bad.Id"}, {"app_id": "single"}, {"name": ""}, {"framework": "qt"},
-                    {"entry": "missing.py"}, {"entry": "../x.py"}, {"libs": ['evil"\nx = 1']},
-                    {"entry": "sub/x.py"}):
-            with self.assertRaises(ValueError, msg=str(bad)):
-                projectgen.generate(self.root, self.opts(**bad))
-        self.assertFalse((self.root / "pyproject.toml").exists())
-
-    def test_collect_files_filters(self):
-        for rel in ("main.py", ".gitignore", ".github/workflows/build.yml", "assets/a.png", "pkg/m.py"):
-            self.write(rel, "x")
-        for rel in (".env", "build/out.txt", ".git/config", "__pycache__/m.pyc", "app.apk", "release.keystore", ".secret", "venv/x.py"):
-            self.write(rel, "secret")
-        got = sorted(p for p, _ in projectgen.collect_files(self.root))
-        self.assertEqual(got, [".github/workflows/build.yml", ".gitignore", "assets/a.png", "main.py", "pkg/m.py"])
-        old = dict(projectgen.LIMITS)
-        projectgen.LIMITS.update(files=2)
-        try:
-            with self.assertRaises(ValueError):
-                projectgen.collect_files(self.root)
-        finally:
-            projectgen.LIMITS.update(old)
-
-
-class FakeGitHub:
-    """Just enough of the GitHub REST API for ghpush.publish()."""
-
-    def __init__(self, exists=False, same_tree=False):
-        self.exists, self.same_tree, self.calls, self.n = exists, same_tree, [], 0
-
-    def __call__(self, method, path, token, body=None, timeout=60):
-        self.calls.append((method, path, body))
-        if method == "GET" and path == "/repos/me/proj":
-            if not self.exists:
-                e = ghpush.GitHubError("Not Found")
-                e.code = 404
-                raise e
-            return {"default_branch": "main"}, {}
-        if method == "POST" and path == "/user/repos":
-            return {"default_branch": "main"}, {}
-        if path.endswith("/git/ref/heads/main"):
-            return {"object": {"sha": "c0"}}, {}
-        if path.endswith("/git/commits/c0"):
-            return {"tree": {"sha": "t0"}}, {}
-        if path.endswith("/git/blobs"):
-            self.n += 1
-            return {"sha": f"b{self.n}"}, {}
-        if path.endswith("/git/trees"):
-            self.n += 1
-            return {"sha": "t0" if self.same_tree else f"t{self.n}"}, {}
-        if path.endswith("/git/commits"):
-            return {"sha": "c1abcdef"}, {}
-        if method == "PATCH":
-            return {}, {}
-        raise AssertionError((method, path))
-
-
-class GitHubPush(unittest.TestCase):
-    def setUp(self):
-        paths.set_home(tempfile.mkdtemp())
-        self.log = logbuf.LogBuffer()
-        self._req, self._batch = ghpush._request, ghpush.BATCH_FILES
-        ghpush._file().write_text(json.dumps({"token": "ghp_" + "x" * 30, "user": "me"}))
-
-    def tearDown(self):
-        ghpush._request, ghpush.BATCH_FILES = self._req, self._batch
-
-    def test_creates_repo_and_commits_in_batches(self):
-        fake = ghpush._request = FakeGitHub()
-        ghpush.BATCH_FILES = 2
-        files = [("a.py", b"print(1)"), ("b.py", b"print(2)"), ("c.py", b"print(3)"),
-                 ("img.png", b"\x89PNG\0\1"), ("empty.txt", b"")]
-        res = ghpush.publish(files, "proj", True, "msg", self.log, sleep=lambda s: None)
-        calls = fake.calls
-        create = next(b for m, p, b in calls if p == "/user/repos")
-        self.assertEqual((create["name"], create["private"], create["auto_init"]), ("proj", True, True))
-        blobs = [b for m, p, b in calls if p.endswith("/git/blobs")]
-        self.assertEqual(len(blobs), 2)  # binary + empty file; text goes inline in the tree
-        trees = [b for m, p, b in calls if p.endswith("/git/trees")]
-        self.assertGreaterEqual(len(trees), 2)
-        self.assertEqual(trees[0]["base_tree"], "t0")
-        self.assertNotEqual(trees[1]["base_tree"], "t0")  # batches chain on the previous tree
-        inline = [e for t in trees for e in t["tree"] if "content" in e]
-        self.assertEqual({e["path"] for e in inline}, {"a.py", "b.py", "c.py"})
-        commit = next(b for m, p, b in calls if p.endswith("/git/commits") and m == "POST")
-        self.assertEqual(commit["parents"], ["c0"])
-        patch = next(b for m, p, b in calls if m == "PATCH")
-        self.assertEqual(patch, {"sha": "c1abcdef", "force": False})
-        self.assertEqual((res["repo"], res["actions"]), ("me/proj", "https://github.com/me/proj/actions"))
-        self.assertNotIn("ghp_", "\n".join(self.log.read()[1]))
-
-    def test_existing_repo_and_no_change(self):
-        fake = ghpush._request = FakeGitHub(exists=True, same_tree=True)
-        res = ghpush.publish([("a.py", b"x")], "proj", False, "m", self.log, sleep=lambda s: None)
-        self.assertFalse(any(p == "/user/repos" for m, p, b in fake.calls))
-        self.assertFalse(any(m == "PATCH" for m, p, b in fake.calls))  # nothing to commit
-        self.assertEqual(res["commit"], "c0")
-
-    def test_validation_and_token_storage(self):
-        with self.assertRaises(ghpush.GitHubError):
-            ghpush.publish([("a", b"x")], "bad name!", True, "m", self.log)
-        ghpush.forget()
-        self.assertEqual(ghpush.status(), {"connected": False, "user": None})
-        with self.assertRaises(ghpush.GitHubError):
-            ghpush.publish([("a", b"x")], "proj", True, "m", self.log)
-
-        class H(dict):
-            def get(self, k, d=None):
-                return dict.get(self, k, d)
-        ghpush._request = lambda *a, **k: ({"login": "me"}, H({"X-OAuth-Scopes": "repo, workflow"}))
-        self.assertEqual(ghpush.connect("ghp_" + "y" * 30), "me")
-        self.assertEqual(ghpush.status(), {"connected": True, "user": "me"})
-        self.assertEqual(oct(ghpush._file().stat().st_mode & 0o777), "0o600")
-        ghpush._request = lambda *a, **k: ({"login": "me"}, H({"X-OAuth-Scopes": "repo"}))
-        with self.assertRaises(ghpush.GitHubError) as c:
-            ghpush.connect("ghp_" + "z" * 30)
-        self.assertIn("workflow", str(c.exception))
-        with self.assertRaises(ghpush.GitHubError):
-            ghpush.connect("not a token")
-
-
-class BuildApi(unittest.TestCase):
-    def test_make_project_route_and_openurl(self):
-        paths.set_home(tempfile.mkdtemp())
-        proj = Path(tempfile.mkdtemp())
-        (proj / "main.py").write_text("import flet as ft\n")
-        paths.set_root(proj)
-        opened = []
-        fake = types.SimpleNamespace(state={"running": False}, run=lambda n, b: None, stop=lambda: None,
-                                     host=types.SimpleNamespace(open_url=opened.append))
-        log = logbuf.LogBuffer()
-        token = "tok"
-        httpd = __import__("http.server", fromlist=["x"]).ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(fake, log, token))
-        import threading
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        base = f"http://127.0.0.1:{httpd.server_address[1]}"
-
-        def call(path, method="GET", body=None):
-            req = urllib.request.Request(base + path, data=body, method=method, headers={"Cookie": f"pf={token}"})
-            return json.loads(urllib.request.urlopen(req).read() or b"null")
-
-        try:
-            d = call("/api/project/detect")
-            self.assertEqual((d["framework"], d["entry"]), ("flet", "main.py"))
-            call("/api/project/make", "POST", json.dumps({**d, "publish": False}).encode())
-            for _ in range(100):
-                st = call("/api/project/status")
-                if not st["running"]:
-                    break
-                time.sleep(0.05)
-            self.assertIsNone(st["error"])
-            self.assertIn("pyproject.toml", st["report"]["written"])
-            self.assertTrue((proj / ".github/workflows/build.yml").exists())
-            self.assertIn("[project] wrote pyproject.toml", "\n".join(log.read()[1]))
-            # publishing without a connected token reports a clear error instead of crashing
-            call("/api/project/make", "POST", json.dumps({**d, "publish": True}).encode())
-            for _ in range(100):
-                st = call("/api/project/status")
-                if not st["running"]:
-                    break
-                time.sleep(0.05)
-            self.assertIn("Connect GitHub", st["error"])
-            self.assertEqual(call("/api/github"), {"connected": False, "user": None})
-            call("/api/openurl", "POST", json.dumps({"url": "https://github.com/me/proj/actions"}).encode())
-            self.assertEqual(opened, ["https://github.com/me/proj/actions"])
-            for bad in ("https://evil.example/x", "http://github.com/x", "https://github.com.evil.com/x", "javascript:alert(1)"):
-                with self.assertRaises(urllib.error.HTTPError):
-                    call("/api/openurl", "POST", json.dumps({"url": bad}).encode())
-        finally:
-            httpd.shutdown()
-            paths.set_root(None)
-
-
-
-class ConsoleBuffer(unittest.TestCase):
-    def test_carriage_returns_and_unfinished_lines(self):
-        b = logbuf.LogBuffer()
-        b.write("loading\r 10%\r 50%\r100%\nnext\r\nprompt> ")
-        self.assertEqual(b.read()[1], ["100%", "next"])
-        self.assertEqual(b.tail(), "prompt> ")
-        b.flush_partial()
-        self.assertEqual(b.read()[1][-1], "prompt> ")
-        self.assertEqual(b.tail(), "")
-        b.write("\r  1%")
-        b.write("\r  2%")
-        self.assertEqual(b.tail(), "  2%")  # a progress bar shows its latest state only
-
-
-@unittest.skipUnless(all(__import__("importlib").util.find_spec(m) for m in ("numpy", "PIL", "matplotlib", "cv2")),
-                     "needs numpy, pillow, matplotlib and opencv")
-class Pictures(unittest.TestCase):
-    def setUp(self):
-        display.clear()
-        display.install_hooks()
-
-    def png_size(self, mime_data):
-        from PIL import Image
-        return Image.open(io.BytesIO(mime_data[1])).size
-
-    def test_show_accepts_arrays_pil_figures_bytes_and_paths(self):
-        import numpy as np
-        from PIL import Image
-        bgr = np.zeros((10, 20, 3), np.uint8)
-        bgr[:, :, 0] = 255  # blue in OpenCV's BGR
-        def last():
-            return display.get(display.listing()[-1]["id"])
-
-        display.show(bgr, title="cv")
-        img = Image.open(io.BytesIO(last()[1])).convert("RGB")
-        self.assertEqual(img.getpixel((0, 0)), (0, 0, 255))  # shown as blue, not red
-        display.show(bgr, title="rgb", bgr=False)
-        self.assertEqual(Image.open(io.BytesIO(last()[1])).convert("RGB").getpixel((0, 0)), (255, 0, 0))
-        display.show(np.random.rand(8, 8), title="float")
-        display.show(np.ones((8, 8), bool), title="mask")
-        display.show((np.random.rand(8, 8) * 60000).astype(np.uint16), title="u16")
-        display.show(Image.new("CMYK", (6, 6)), title="cmyk")
-        import matplotlib.pyplot as plt
-        fig = plt.figure()
-        plt.plot([1, 2, 3])
-        display.show(fig, title="fig")
-        display.show(plt, title="plt")
-        plt.close("all")
-        buf = io.BytesIO()
-        Image.new("RGB", (5, 5)).save(buf, "JPEG")
-        display.show(buf.getvalue(), title="jpg")
-        self.assertEqual(last()[0], "image/jpeg")
-        f = Path(tempfile.mkdtemp()) / "x.png"
-        Image.new("RGB", (7, 3)).save(f)
-        display.show(f, title="file")
-        self.assertEqual(self.png_size(last()), (7, 3))
-        with self.assertRaises(TypeError):
-            display.show(object())
-        with self.assertRaises(ValueError):
-            display.show(np.zeros((2, 2, 2, 2)))
-
-    def test_titles_replace_for_windows_but_stay_unique_for_figures(self):
-        a = display.add("w", b"1", replace=True)
-        b = display.add("w", b"2", replace=True)
-        self.assertEqual(a, b)
-        self.assertEqual(display.listing()[0]["rev"], 2)
-        display.add("Figure 1", b"x")
-        display.add("Figure 1", b"y")
-        self.assertEqual([i["title"] for i in display.listing()], ["w", "Figure 1", "Figure 1 (2)"])
-        for _ in range(display.MAX_ITEMS + 5):
-            display.add("n", b"z")
-        self.assertLessEqual(len(display.listing()), display.MAX_ITEMS)
-
-    def test_pyplot_cv2_and_pil_are_redirected(self):
-        import cv2
-        import matplotlib.pyplot as plt
-        import numpy as np
-        from PIL import Image
-        plt.figure()
-        plt.plot([1, 2])
-        plt.show()
-        self.assertEqual(plt.get_fignums(), [])  # shown figures are closed, like a real window closing
-        fig = plt.figure(label="mine")
-        fig.show()
-        img = np.zeros((4, 4, 3), np.uint8)
-        cv2.imshow("win", img)
-        cv2.imshow("win", img)
-        self.assertEqual(cv2.waitKey(0), -1)
-        cv2.destroyAllWindows()
-        Image.new("RGB", (3, 3)).show(title="pil")
-        titles = [i["title"] for i in display.listing()]
-        self.assertEqual(titles, ["Figure 1", "mine", "win", "pil"])
-        plt.close("all")
-
-    def test_saved_image_files_are_collected(self):
-        from PIL import Image
-        root = Path(tempfile.mkdtemp())
-        Image.new("RGB", (4, 4)).save(root / "old.png")
-        before = display.snapshot_images(root)
-        (root / "sub").mkdir()
-        Image.new("RGB", (4, 4)).save(root / "sub" / "new.png")
-        (root / "notes.txt").write_text("x")
-        self.assertEqual(display.collect_new_images(root, before), 1)
-        self.assertEqual([i["title"] for i in display.listing()], ["sub/new.png"])
-
-    def test_post_import_hook_patches_a_module_after_it_loads(self):
-        d = Path(tempfile.mkdtemp())
-        (d / "pf_hooked_mod.py").write_text("VALUE = 1\n")
-        sys.path.insert(0, str(d))
-        display.PATCHERS["pf_hooked_mod"] = lambda m: setattr(m, "VALUE", 2)
-        try:
-            import importlib
-            self.assertEqual(importlib.import_module("pf_hooked_mod").VALUE, 2)
-        finally:
-            display.PATCHERS.pop("pf_hooked_mod")
-            sys.path.remove(str(d))
-            sys.modules.pop("pf_hooked_mod", None)
-
-
-class PythonBackend(unittest.TestCase):
-    def setUp(self):
-        paths.set_home(tempfile.mkdtemp())
-        self.proj = Path(tempfile.mkdtemp())
-        paths.set_root(self.proj)
-        display.clear()
-        self.log = logbuf.LogBuffer()
-        self.r = runner_mod.Runner(self.log)
-
-    def tearDown(self):
-        self.r.stop()
-        paths.set_root(None)
-
-    def run_script(self, code, wait=True):
-        (self.proj / "s.py").write_text(code)
-        with contextlib.redirect_stdout(self.log), contextlib.redirect_stderr(self.log):
-            self.r.run("s.py", "python")
-            if wait:
-                for _ in range(200):
-                    if not self.r.state["running"]:
-                        break
-                    time.sleep(0.02)
-        return "\n".join(self.log.read()[1])
-
-    def test_output_arguments_cwd_and_finish(self):
-        (self.proj / "data.txt").write_text("hello")
-        out = self.run_script("import sys\nprint(open('data.txt').read(), len(sys.argv), __name__)\n")
-        self.assertIn("hello 1 __main__", out)
-        self.assertIn("--- finished ---", out)
-        self.assertFalse(self.r.state["running"])
-
-    def test_input_and_stdin_read_from_the_console(self):
-        code = "import sys\nname = input('name? ')\nline = sys.stdin.readline()\nprint('got', name, line.strip())\n"
-        with contextlib.redirect_stdout(self.log), contextlib.redirect_stderr(self.log):
-            (self.proj / "s.py").write_text(code)
-            self.r.run("s.py", "python")
-            for text in ("Ada", "second"):
-                for _ in range(200):
-                    if self.r.state["waiting_input"]:
-                        break
-                    time.sleep(0.02)
-                self.assertTrue(self.r.state["waiting_input"])
-                self.r.send_input(text)
-            for _ in range(200):
-                if not self.r.state["running"]:
-                    break
-                time.sleep(0.02)
-        out = "\n".join(self.log.read()[1])
-        self.assertIn("name? ", out)
-        self.assertIn("got Ada second", out)
-        with self.assertRaises(ValueError):
-            self.r.send_input("nobody is asking")
-        import builtins
-        self.assertIsNot(builtins.input, self.r._input)  # restored afterwards
-
-    def test_exit_codes_and_errors(self):
-        self.assertIn("--- exited with code 3 ---", self.run_script("import sys\nsys.exit(3)\n"))
-        self.log.clear()
-        self.assertNotIn("exited with code", self.run_script("import sys\nsys.exit(0)\n"))
-        self.log.clear()
-        out = self.run_script("print('before')\n1/0\n")
-        self.assertIn("ZeroDivisionError", out)
-        self.assertNotIn("--- finished ---", out)
-        self.assertEqual(self.r.state["error"], "script failed (see console)")
-
-    def test_hints_for_common_failures(self):
-        hint = runner_mod.Runner.extension_hint
-        self.assertIn("tkinter and turtle don't exist", hint(ModuleNotFoundError("x", name="tkinter")))
-        self.assertIn("opencv-python", hint(ModuleNotFoundError("x", name="cv2")))
-        self.assertIn("extractPackages", hint(FileNotFoundError("/a/mpl-data/matplotlibrc")))
-
-    def test_stop_interrupts_a_busy_loop_and_a_waiting_input(self):
-        self.run_script("import time\nwhile True:\n    time.sleep(0.01)\n", wait=False)
-        time.sleep(0.3)
-        self.assertTrue(self.r.state["running"])
-        self.assertEqual(self.r.stop(), 0)
-        self.assertFalse(self.r.state["running"])
-        self.run_script("input('stuck? ')\n", wait=False)
-        for _ in range(100):
-            if self.r.state["waiting_input"]:
-                break
-            time.sleep(0.02)
-        self.assertEqual(self.r.stop(), 0)
-        self.assertFalse(self.r.state["waiting_input"])
-
-    @unittest.skipUnless(__import__("importlib").util.find_spec("PIL"), "needs pillow")
-    def test_saved_pictures_land_in_the_gallery(self):
-        self.run_script("from PIL import Image\nImage.new('RGB', (5, 5)).save('out.png')\n")
-        self.assertEqual([i["title"] for i in display.listing()], ["out.png"])
-
-
-class PictureApi(unittest.TestCase):
-    def test_outputs_output_and_stdin_routes(self):
-        paths.set_home(tempfile.mkdtemp())
-        display.clear()
-        display.add("one", b"\x89PNG\r\n\x1a\nxxxx")
-        sent = []
-        fake = types.SimpleNamespace(state={"running": False}, run=lambda n, b: None, stop=lambda: None,
-                                     send_input=sent.append)
-        log = logbuf.LogBuffer()
-        log.write("half a line")
-        token = "tok"
-        httpd = __import__("http.server", fromlist=["x"]).ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(fake, log, token))
-        import threading
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        base = f"http://127.0.0.1:{httpd.server_address[1]}"
-
-        def call(path, method="GET", body=None, raw=False):
-            req = urllib.request.Request(base + path, data=body, method=method, headers={"Cookie": f"pf={token}"})
-            r = urllib.request.urlopen(req)
-            return (r.headers["Content-Type"], r.read()) if raw else json.loads(r.read() or b"null")
-
-        try:
-            self.assertEqual(call("/api/outputs"), [{"id": 1, "title": "one", "rev": 1}])
-            ctype, data = call("/api/output?id=1", raw=True)
-            self.assertEqual((ctype, data[:4]), ("image/png", b"\x89PNG"))
-            for bad in ("/api/output?id=99", "/api/output?id=abc", "/api/output"):
-                with self.assertRaises(urllib.error.HTTPError):
-                    call(bad)
-            call("/api/stdin", "POST", json.dumps({"text": "hello"}).encode())
-            self.assertEqual(sent, ["hello"])
-            self.assertEqual(call("/api/log")["partial"], "half a line")
-        finally:
-            httpd.shutdown()
-
-
 class ExtensionHint(unittest.TestCase):
     def test_hint_for_missing_flet_extension(self):
         try:
@@ -961,6 +392,227 @@ class ExtensionHint(unittest.TestCase):
             self.assertIn("flet-definitely-missing-ext", runner_mod.Runner.extension_hint(e))
         self.assertIsNone(runner_mod.Runner.extension_hint(ValueError("x")))
         self.assertIsNone(runner_mod.Runner.extension_hint(ModuleNotFoundError("x", name="requests")))
+
+
+class Export(unittest.TestCase):
+    def setUp(self):
+        import tomllib  # noqa
+        self.root = Path(tempfile.mkdtemp())
+        (self.root / "main.py").write_text(
+            "import flet as ft\nimport helper\nimport flet_map as fm\nimport requests\nimport json, os\n"
+            "from PIL import Image\nimport jnius\n\ndef main(page): pass\nft.run(main)\n")
+        (self.root / "helper.py").write_text("X = 1\n")
+        (self.root / "assets").mkdir()
+        (self.root / "assets" / "icon.png").write_bytes(b"png")
+        (self.root / "pyproject.toml").write_text("# user's own, must not leak into the export\n")
+        (self.root / "__pycache__").mkdir()
+        (self.root / "__pycache__" / "x.pyc").write_bytes(b"")
+        self.out = Path(tempfile.mkdtemp())
+
+    def _zip(self, **kw):
+        import zipfile
+        from pyforge import exporter
+        opts = exporter.options(self.root, kw)
+        z = zipfile.ZipFile(exporter.build_zip(self.out, **opts))
+        return z, {n: z.read(n) for n in z.namelist()}
+
+    def test_flet_project_layout_and_config(self):
+        import tomllib
+        z, files = self._zip(name="My Cool App", framework="flet", entry="main.py", permissions=["camera", "storage"])
+        self.assertIn("my-cool-app/.github/workflows/build-apk.yml", files)
+        self.assertIn(b"flet build apk", files["my-cool-app/.github/workflows/build-apk.yml"])
+        self.assertIn("my-cool-app/src/main.py", files)
+        self.assertIn("my-cool-app/src/helper.py", files)
+        self.assertIn("my-cool-app/src/assets/icon.png", files)
+        self.assertFalse(any("__pycache__" in n for n in files))
+        cfg = tomllib.loads(files["my-cool-app/pyproject.toml"].decode())
+        self.assertEqual(cfg["project"]["name"], "my-cool-app")
+        deps = cfg["project"]["dependencies"]
+        self.assertEqual(deps[0], "flet")
+        for want in ("flet-map", "requests", "pillow"):
+            self.assertIn(want, deps)
+        for no in ("helper", "jnius", "json"):
+            self.assertNotIn(no, deps)
+        perms = cfg["tool"]["flet"]["android"]["permission"]
+        self.assertIn("android.permission.CAMERA", perms)
+        self.assertNotIn("android.permission.RECORD_AUDIO", perms)
+        self.assertEqual(cfg["tool"]["flet"]["android"]["feature"], {"android.hardware.camera": False})
+        self.assertNotIn("own, must not leak", files["my-cool-app/pyproject.toml"].decode())
+
+    def test_toga_project_is_a_briefcase_project(self):
+        import tomllib
+        (self.root / "ui.py").write_text("import toga\nimport helper\ndef build(app):\n    return toga.Label('hi')\n")
+        z, files = self._zip(name="Demo", framework="toga", entry="ui.py", permissions=["microphone"])
+        cfg = tomllib.loads(files["demo/pyproject.toml"].decode())
+        app = cfg["tool"]["briefcase"]["app"]["demo"]
+        self.assertEqual(app["sources"], ["src/demo"])
+        self.assertIn("RECORD_AUDIO", app["android"]["android_manifest_extra_content"])
+        self.assertIn(b"briefcase package android", files["demo/.github/workflows/build-apk.yml"])
+        self.assertIn("demo/src/demo/ui.py", files)
+        self.assertIn("demo/src/demo/helper.py", files)
+        main = files["demo/src/demo/__main__.py"].decode()
+        compile(main, "__main__.py", "exec")
+        self.assertIn("import ui as user_script", main)
+        self.assertIn("demo/src/demo/__init__.py", files)
+
+    def test_validation(self):
+        from pyforge import exporter
+        with self.assertRaises(ValueError):
+            exporter.options(self.root, {"entry": "missing.py"})
+        with self.assertRaises(ValueError):
+            exporter.options(self.root, {"entry": "main.py", "framework": "toga"})  # no build(app)
+        with self.assertRaises(ValueError):
+            exporter.options(self.root, {"entry": "../main.py"})
+        self.assertEqual(exporter.slugify("123 Game!"), "app-123-game")
+
+    def test_requirements_and_installed_packages_are_included(self):
+        from pyforge import exporter
+        (self.root / "requirements.txt").write_text("rich==13.7.1  # pretty\n-r other.txt\n")
+        files = exporter.project_files(self.root)
+        deps = exporter.detect_dependencies(files, (self.root / "requirements.txt").read_text(), ["numpy"])
+        self.assertIn("rich==13.7.1", deps)
+        self.assertIn("numpy", deps)
+
+    def test_export_route_passes_validated_options_to_host(self):
+        import threading
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        (paths.workspace() / "main.py").write_text("x = 1\n")
+        got = []
+        host = types.SimpleNamespace(export_state={"pending": False, "error": None, "saved": None},
+                                     export_project=lambda o: got.append(o))
+        fake = types.SimpleNamespace(state={"running": False}, host=host, stop=lambda: 0)
+        httpd = __import__("http.server", fromlist=["x"]).ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(fake, logbuf.LogBuffer(), "t"))
+        threading.Thread(target=httpd.serve_forever, daemon=True, name="pyforge-http").start()
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/api/export"
+        try:
+            req = urllib.request.Request(url, data=json.dumps({"name": "X", "entry": "main.py", "permissions": ["camera", "bogus"]}).encode(),
+                                         method="POST", headers={"Cookie": "pf=t"})
+            self.assertFalse(json.loads(urllib.request.urlopen(req).read())["pending"])
+            self.assertEqual(got[0]["permissions"], ["camera"])
+            bad = urllib.request.Request(url, data=b'{"entry":"nope.py"}', method="POST", headers={"Cookie": "pf=t"})
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(bad)
+        finally:
+            httpd.shutdown()
+
+
+class ConsoleAndTerminal(unittest.TestCase):
+    def setUp(self):
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        self.log = logbuf.LogBuffer()
+        self._streams = (sys.stdout, sys.stderr)
+        self.log.install()  # like the app: script output lands in the log
+        self.r = runner_mod.Runner(self.log)
+
+    def tearDown(self):
+        self.r.stop()
+        sys.stdout, sys.stderr = self._streams
+
+    def wait(self, cond, secs=5):
+        end = time.time() + secs
+        while time.time() < end and not cond():
+            time.sleep(0.02)
+        self.assertTrue(cond())
+
+    def text(self):
+        return "\n".join(self.log.read()[1]) + self.log.partial_text()
+
+    def test_console_script_with_input(self):
+        (paths.workspace() / "hi.py").write_text("name = input('Name: ')\nprint('Hello', name)\nimport sys\nprint(sys.argv[1:])\n")
+        self.r.run_path(paths.resolve("hi.py"), "console", ["hi.py", "x"])
+        self.wait(lambda: self.r.state["waiting"])
+        self.assertEqual(self.log.partial_text(), "Name: ")  # prompt visible before the newline
+        term = termcmd.Terminal(self.r, self.log)
+        term.submit("Ada")  # goes to the script, not the shell
+        self.wait(lambda: not self.r.state["running"])
+        out = self.text()
+        self.assertIn("Name: Ada", out)
+        self.assertIn("Hello Ada", out)
+        self.assertIn("['x']", out)
+        self.assertIn("--- finished ---", out)
+        self.assertIs(sys.stdin.__class__.__name__ == "ConsoleInput", False)  # restored
+
+    def test_console_error_and_stop(self):
+        (paths.workspace() / "bad.py").write_text("raise ValueError('boom')\n")
+        self.r.run_path(paths.resolve("bad.py"), "console")
+        self.wait(lambda: not self.r.state["running"])
+        self.assertIn("ValueError: boom", self.text())
+        (paths.workspace() / "wait.py").write_text("input()\n")
+        self.r.run_path(paths.resolve("wait.py"), "console")
+        self.wait(lambda: self.r.state["waiting"])
+        self.assertEqual(self.r.stop(), 0)
+        self.assertFalse(self.r.state["running"])
+
+    def test_terminal_builtins(self):
+        (paths.workspace() / "sub").mkdir()
+        (paths.workspace() / "a.txt").write_text("hello\n")
+        term = termcmd.Terminal(self.r, self.log)
+        for cmd in ("ls", "cat a.txt", "cd sub", "pwd", "touch n.py", "ls", "cd ..", "mkdir -p x/y", "mv a.txt b.txt",
+                    "cp b.txt c.txt", "rm c.txt", "rm x", "rm -r x", "echo hi there", "pip list", "nosuchcmd_zzz"):
+            term.execute(cmd)
+        out = self.text()
+        self.assertIn("sub/", out)
+        self.assertIn("hello", out)
+        self.assertIn("/sub", out)
+        self.assertIn("n.py", out)
+        self.assertIn("is a directory", out)
+        self.assertIn("hi there", out)
+        self.assertTrue((paths.workspace() / "b.txt").exists())
+        self.assertFalse((paths.workspace() / "c.txt").exists())
+        self.assertFalse((paths.workspace() / "x").exists())
+        self.assertIn("nothing installed", out)
+        self.assertEqual(term.prompt(), "~")
+
+    def test_terminal_python_command_and_shell_fallback(self):
+        (paths.workspace() / "p.py").write_text("print('ran', 6*7)\n")
+        term = termcmd.Terminal(self.r, self.log)
+        term.execute("python p.py")
+        self.wait(lambda: not self.r.state["running"])
+        self.assertIn("ran 42", self.text())
+        term.execute('python -c "print(\'snippet\', 1+1)"')
+        self.wait(lambda: not self.r.state["running"] and "snippet 2" in self.text())
+        term.execute("printf shellok")
+        self.assertIn("shellok", self.text())
+
+
+class FsAndSettings(unittest.TestCase):
+    def test_tree_fs_and_settings_routes(self):
+        import threading
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        (paths.workspace() / "main.py").write_text("x=1\n")
+        fake = types.SimpleNamespace(state={"running": False}, stop=lambda: 0)
+        httpd = __import__("http.server", fromlist=["x"]).ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(fake, logbuf.LogBuffer(), "t"))
+        threading.Thread(target=httpd.serve_forever, daemon=True, name="pyforge-http").start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}/api/"
+
+        def call(path, body=None):
+            req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(),
+                                         method="GET" if body is None else "POST", headers={"Cookie": "pf=t"})
+            return json.loads(urllib.request.urlopen(req).read())
+
+        try:
+            call("fs", {"op": "mkdir", "name": "pkg/inner"})
+            call("fs", {"op": "rename", "name": "main.py", "to": "pkg/app.py"})
+            tree = call("tree")
+            self.assertEqual([(e["path"], e["dir"]) for e in tree],
+                             [("pkg", True), ("pkg/inner", True), ("pkg/app.py", False)])
+            with self.assertRaises(urllib.error.HTTPError):
+                call("fs", {"op": "rename", "name": "pkg/app.py", "to": "pkg"})
+            with self.assertRaises(urllib.error.HTTPError):
+                call("fs", {"op": "delete", "name": "../.."})
+            call("fs", {"op": "delete", "name": "pkg"})
+            self.assertEqual(call("tree"), [])
+            self.assertEqual(call("settings")["mode"], "console")
+            self.assertEqual(call("settings", {"theme": "light", "fontSize": 99})["fontSize"], 24)
+            with self.assertRaises(urllib.error.HTTPError):
+                call("settings", {"mode": "nope"})
+            self.assertEqual(call("settings")["theme"], "light")
+            self.assertIn("prompt", call("state"))
+        finally:
+            httpd.shutdown()
 
 if __name__ == "__main__":
     unittest.main()

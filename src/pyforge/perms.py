@@ -1,4 +1,4 @@
-"""Runtime permission groups shown in the Packages tab.
+"""Runtime permission groups shown on the Permissions screen.
 
 Declaring a permission in the manifest (pyproject.toml) is not enough for the dangerous ones:
 Android also wants a runtime prompt. Which permissions exist depends on the Android version,

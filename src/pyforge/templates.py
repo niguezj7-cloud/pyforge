@@ -1,35 +1,6 @@
 """Starter scripts offered by the New file button."""
 
 TEMPLATES = {
-"Python: hello": '''name = input("Your name? ")
-print(f"Hello, {name}!")
-for i in range(1, 4):
-    print("count", i)
-''',
-"matplotlib: plot": '''import matplotlib.pyplot as plt
-import numpy as np
-
-x = np.linspace(0, 2 * np.pi, 200)
-fig, ax = plt.subplots(figsize=(6, 4))
-ax.plot(x, np.sin(x), label="sin")
-ax.plot(x, np.cos(x), label="cos")
-ax.set_title("Hello from matplotlib")
-ax.legend()
-plt.show()  # appears in the Preview tab
-''',
-"OpenCV: image tools": '''import cv2
-import numpy as np
-
-img = np.zeros((240, 320, 3), np.uint8)
-cv2.rectangle(img, (40, 40), (200, 160), (0, 200, 255), -1)
-cv2.circle(img, (230, 150), 50, (255, 120, 0), 4)
-cv2.putText(img, "PyForge", (50, 210), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
-
-cv2.imshow("original", img)  # windows appear in the Preview tab
-cv2.imshow("blurred", cv2.GaussianBlur(img, (15, 15), 0))
-cv2.imshow("edges", cv2.Canny(img, 80, 160))
-cv2.waitKey(0)
-''',
 "Flet: counter": '''import flet as ft
 
 

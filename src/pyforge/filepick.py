@@ -9,7 +9,7 @@ import asyncio
 import os
 from pathlib import Path
 
-from . import paths
+from . import paths, procs
 
 RESULT_OK = -1
 MAX_BYTES = 50 * 1024 * 1024        # per file
@@ -84,7 +84,7 @@ def _check_readable(folder):
         os.listdir(folder)
     except OSError:
         raise RuntimeError("PyForge can't read that folder directly. Allow Storage in "
-                           "Packages -> Android permissions (All files access), or use 'Copy to workspace'.")
+                           "the Permissions screen (All files access), or use 'Copy to workspace'.")
 
 
 async def _ask(app, action, multiple=False):
@@ -185,7 +185,7 @@ async def pick(app, kind, mode):
                 raise
             return dest
 
-        dest = await loop.run_in_executor(None, work)
+        dest = await loop.run_in_executor(procs.EXECUTOR, work)
         return dest, []
 
     got = await _ask(app, Intent.ACTION_OPEN_DOCUMENT, multiple=True)
@@ -220,4 +220,40 @@ async def pick(app, kind, mode):
             names.append(name)
         return names
 
-    return new_root, await loop.run_in_executor(None, work)
+    return new_root, await loop.run_in_executor(procs.EXECUTOR, work)
+
+
+async def save_document(app, filename, src_path):
+    """Let the user choose where to save `src_path` (Android 'save as' dialog, no storage permission
+    needed). Returns True when written, False when cancelled."""
+    from java import jclass
+    impl = app._impl
+    if not hasattr(impl, "intent_result"):
+        raise RuntimeError("This toga-android version cannot return activity results; update toga-android.")
+    Intent = jclass("android.content.Intent")
+    intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+    intent.addCategory(Intent.CATEGORY_OPENABLE)
+    intent.setType("application/zip")
+    intent.putExtra(Intent.EXTRA_TITLE, filename)
+    result = await impl.intent_result(intent)
+    if result["resultCode"] != RESULT_OK or result["resultData"] is None:
+        return False
+    uri = result["resultData"].getData()
+    resolver = impl.native.getContentResolver()
+
+    def work():
+        out = resolver.openOutputStream(uri)
+        if out is None:
+            raise RuntimeError("Could not write to the chosen location")
+        try:
+            with open(src_path, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+        finally:
+            out.close()
+
+    await asyncio.get_running_loop().run_in_executor(procs.EXECUTOR, work)
+    return True

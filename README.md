@@ -10,20 +10,32 @@ Locally: `pip install briefcase && briefcase package android -p debug-apk`.
 ## How it works
 - The app is one `toga.WebView` showing an IDE page served from `127.0.0.1` (token-protected).
 - **Flet**: your script's `ft.run(main)` is intercepted; PyForge serves `main` through Flet's
-  ASGI app with uvicorn on a free port and shows it in the Preview tab.
+  ASGI app with uvicorn on a free port and shows it in the Preview screen.
 - **Toga**: define `build(app)` returning a widget; it replaces the screen, with a back button.
-- **Install libraries**: Packages tab. Pure-Python wheels from PyPI, Android wheels from the
+- **Install libraries**: Pip screen (menu → Pip). Pure-Python wheels from PyPI, Android wheels from the
   Chaquopy index, unzipped into app storage. Source-only packages can't be built on a phone.
 - **plyer**: bundled. **pyjnius**: `jnius` and `android` are compatibility layers over Chaquopy's
   `java` module, including `autoclass('org.kivy.android.PythonActivity').mActivity`.
 
-## Editor features
-- **Line numbers** in the gutter, synced with scrolling.
+## Screens (Pydroid-3-style)
+Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Terminal, Pip, Permissions, Export to GitHub, Settings.
+- **Editor**: dark (or light) theme, syntax colours, line numbers, current-line highlight, auto-indent, undo/redo,
+  open-file tabs, a symbol row above the keyboard, autosave (💾 saves now). The yellow ▶ runs the file; while it runs
+  it turns into a red ■ (↻ if a thread can't be stopped; tap it to relaunch PyForge). Tap the subtitle to pick the
+  run mode: **Python console** (plain scripts), **Flet preview**, or **Toga preview**.
+- **Terminal**: shows script output and takes input. While a script waits for `input()`, what you type goes to the
+  script; otherwise it is a command line: `python FILE`, `python -c "code"`, `pip install/uninstall/list/freeze/show`,
+  `ls cd pwd cat echo touch mkdir rm mv cp clear`, and anything else is passed to the Android shell.
+- **Pip**: INSTALL (type names, or tap a Quick install entry) and INSTALLED (uninstall with the bin icon), with live output.
+- **Files**: project tree (folders collapse; ⋮ on a row → Run / Rename / Delete), new file / new folder, project switcher,
+  and *Open file… / Open folder…* with the *copy to workspace* / *run in place* choice.
+- **Settings**: theme (Auto/Dark/Light), editor font size, default run mode.
+
 - **Stop (■)** ends the script, then kills child processes it started and injects `SystemExit` into
   threads it left running. If a thread is stuck in native code the button becomes **↻**; tap it to
   relaunch PyForge, which ends everything.
-- **Projects**: the file menu has a project selector, a mode (*Copy to workspace* / *Run in place*),
-  **Open file…** and **Open folder…**.
+- **Projects**: the Files screen has a project chip, an open-mode chip (*copy to workspace* / *run in place*),
+  and **Open file…** / **Open folder…**.
   - *Open folder + Copy*: the whole folder (subfolders included) is copied to `workspace/<name>` and becomes
     the active project. Skips hidden files, `__pycache__`, `venv`, `node_modules`; max 3000 files / 300 MB.
     Re-opening the same folder creates `name_1` rather than overwriting your edits.
@@ -35,16 +47,30 @@ Locally: `pip install briefcase && briefcase package android -p debug-apk`.
   - The active project root and the script's folder are put on `sys.path` and the working directory is the
     project root, so `import helper` and `open("data.txt")` work. The choice is remembered across restarts.
 - **Permissions**: camera, microphone, notifications, media and storage are declared in
-  `pyproject.toml`; allow them at runtime from *Packages → Android permissions*.
+  `pyproject.toml`; allow them at runtime from *menu → Permissions*.
+
+## Export to GitHub
+*menu → Export to GitHub* writes a zip containing your active project, a `pyproject.toml`
+and `.github/workflows/build-apk.yml`. Pick the app name, framework (Flet: `flet build apk`; Toga:
+Briefcase), entry file and Android permissions, then choose where to save the zip (Android's save dialog,
+no storage permission needed). Unzip, push to a GitHub repo, and run the **Build APK** action; the APK is
+the `apk` artifact.
+- Dependencies are detected from imports, `requirements.txt` and the Pip screen; edit `pyproject.toml`
+  if the build complains.
+- Toga entry files must define `build(app)`; a generated `__main__.py` turns it into the main window.
+- Only the project's own files are exported (hidden files, `__pycache__`, `build`, `dist`, `venv` skipped;
+  max 3000 files / 100 MB).
+- The generated build config follows the documented Flet and Briefcase formats but could not be test-built
+  here, so expect to fix small things from the Actions log on the first run.
 
 ## Flet extensions
 `flet-map`, `flet-permission-handler` and `flet-ads` are bundled. Any other `flet-*` extension is a
-pure-Python wheel, so install it from the Packages tab and press Run; no rebuild. A failed
+pure-Python wheel, so install it from the Pip screen and press Run; no rebuild. A failed
 `import flet_xxx` prints a hint with the package name.
 Limits: the extension's Flutter half must already be in the Flet web client that ships with `flet`
 (PyForge can't compile Flutter on the phone). Ads (`google_mobile_ads`) have no web implementation, so
 they can't render in the WebView. Browser-style permissions don't reach Android either; use
-*Packages -> Android permissions* instead.
+*menu → Permissions* instead.
 
 ## Not verified yet (needs a device)
 0. New this round: toga-android's `intent_result` (Open file…), the runtime permission prompts,
@@ -59,31 +85,3 @@ Kivy is not included: it needs an SDL/OpenGL runtime that Chaquopy doesn't provi
 
 ## Tests
 `python -m unittest discover -s tests -v` (desktop, no Android needed).
-
-## Make project (Build tab)
-Turns the opened folder into a GitHub project that builds an APK:
-- Detects Flet, Toga or Kivy from your imports, plus the libraries you use, and writes the build
-  config (`pyproject.toml` for Flet/Toga, `buildozer.spec` for Kivy), a **Build APK** workflow,
-  `.gitignore` and `README.md`. Files you wrote yourself are never overwritten; a workflow of yours
-  in `.github/workflows` means no new one is added.
-- Toga projects are packaged from `src/<name>/` (a copy of your files plus a launcher that runs your
-  `build(app)` or `main()`); tap Make project again to refresh the copy.
-- **Upload to GitHub** creates the repository (or adds a commit to an existing one) through the
-  GitHub API using a token with the `repo` and `workflow` scopes, kept in app-private storage.
-  Hidden files, `build/`, `dist/`, keys and APKs are not uploaded.
-- jnius/android/plyer only work in Kivy builds; PyForge's compatibility layer isn't included in the others.
-
-Untested on GitHub's runners: the generated workflows (especially `flet build apk` and Buildozer).
-
-## Plain Python, plots and pictures
-Pick **Python** in the toolbar (chosen automatically for files that don't import Flet or Toga) to run any script:
-- `print()` goes to the Console. `input()` and `sys.stdin.readline()` show an input box under the Console.
-- `plt.show()`, `fig.show()`, `cv2.imshow()` and `PIL.Image.show()` don't open windows on Android; the
-  pictures appear in the **Preview** tab instead. Image files the script saves (`plt.savefig`, `cv2.imwrite`)
-  are added too. `from pyforge import show` displays numpy/OpenCV arrays (BGR; `bgr=False` for RGB).
-- `cv2.waitKey()` returns immediately and OpenCV windows are no-ops, so scripts don't hang.
-- numpy, pillow, matplotlib and opencv-python are bundled at build time (Android wheels from Chaquopy).
-  Not available: tkinter/turtle (use Flet or Toga) and the camera through `cv2.VideoCapture`.
-- If matplotlib fails with a missing `mpl-data` file, the package must be extracted at install time:
-  add to `pyproject.toml` under the Android section
-  `build_gradle_extra_content = "android.defaultConfig.python { extractPackages 'matplotlib' }"` and rebuild.

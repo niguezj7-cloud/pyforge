@@ -135,3 +135,53 @@ def unique_name(directory, name):
         if not (directory / cand).exists():
             return cand
     raise ValueError("too many files with that name")
+
+
+def list_tree(limit=800, max_depth=6):
+    """[{path, dir}] for the project browser: folders (even empty ones) and files, folders first."""
+    base, out = root(), []
+    for dirpath, dirs, files in os.walk(base):
+        rel_dir = Path(dirpath).relative_to(base)
+        if len(rel_dir.parts) >= max_depth:
+            dirs[:] = []
+        dirs[:] = [d for d in dirs if _seg_ok(d) and d not in SKIP_DIRS]
+        for d in dirs:
+            out.append({"path": (rel_dir / d).as_posix(), "dir": True})
+        out.extend({"path": (rel_dir / f).as_posix(), "dir": False} for f in files if _seg_ok(f))
+        if len(out) >= limit:
+            break
+
+    def key(e):
+        parts = e["path"].split("/")
+        return [(0 if (i < len(parts) - 1 or e["dir"]) else 1, x.lower()) for i, x in enumerate(parts)]
+
+    return sorted(out, key=key)[:limit]
+
+
+SETTINGS_DEFAULTS = {"theme": "dark", "fontSize": 14, "mode": "console"}
+SETTINGS_CHOICES = {"theme": ("auto", "dark", "light"), "mode": ("console", "flet", "toga")}
+
+
+def get_settings():
+    import json
+    try:
+        saved = json.loads((home() / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    out = dict(SETTINGS_DEFAULTS)
+    out.update({k: v for k, v in saved.items() if k in SETTINGS_DEFAULTS})
+    return out
+
+
+def update_settings(changes):
+    import json
+    cur = get_settings()
+    for k, v in changes.items():
+        if k == "fontSize":
+            cur[k] = max(10, min(24, int(v)))
+        elif k in SETTINGS_CHOICES:
+            if v not in SETTINGS_CHOICES[k]:
+                raise ValueError(f"bad value for {k}")
+            cur[k] = v
+    (home() / "settings.json").write_text(json.dumps(cur), encoding="utf-8")
+    return cur
