@@ -18,7 +18,8 @@ input,select{background:var(--bg);border:1px solid var(--line);border-radius:6px
 /* app bar */
 #bar{display:flex;align-items:center;gap:2px;height:56px;padding:0 4px;background:var(--bar);box-shadow:0 2px 4px rgba(0,0,0,.35);z-index:5;flex:none}
 .ib{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--text);flex:none}
-.ib:active{background:rgba(128,128,128,.25)}.ib.sm{width:36px;height:36px}.ib.sm svg{width:20px;height:20px}
+.ib{position:relative}.ib:active{background:rgba(128,128,128,.25)}
+.ib[data-badge]:not([data-badge="0"])::after{content:attr(data-badge);position:absolute;top:3px;right:1px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--acc);color:var(--onacc);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}.ib.sm{width:36px;height:36px}.ib.sm svg{width:20px;height:20px}
 #titlebox{flex:1;min-width:0;padding:0 6px}#title{font-size:18px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #subtitle{font-size:12px;color:var(--dim);white-space:nowrap}#subtitle.tap{color:var(--accT)}
 #actions{display:flex;flex:none}
@@ -69,6 +70,13 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
 #pipout{margin:0;padding:8px;background:var(--term);color:var(--termfg);border-radius:6px;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;max-height:200px;overflow:auto}
 .pipbar{display:flex;flex:none;background:var(--bar2);border-bottom:1px solid var(--line)}.pipbar button{flex:1;padding:12px;color:var(--dim);font-weight:600;letter-spacing:.06em;border-bottom:3px solid transparent}
 .pipbar button.on{color:var(--text);border-bottom-color:var(--accT)}
+#vgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.vcard{background:var(--bar);border-radius:8px;overflow:hidden;cursor:pointer}
+.vcard .th{aspect-ratio:4/3;background:#fff;display:flex;align-items:center;justify-content:center}.vcard img{max-width:100%;max-height:100%;object-fit:contain}
+.vcard .ct{padding:7px 9px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#viewer{position:absolute;inset:0;background:#000;z-index:15;display:none;flex-direction:column}#viewer.on{display:flex}
+#vbar{display:flex;align-items:center;height:56px;background:#111;color:#fff;padding:0 4px;flex:none}#vbar .t{flex:1;min-width:0;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#vbar .ib{color:#fff}
+#vwrap{flex:1;overflow:hidden;position:relative;touch-action:none;display:flex;align-items:center;justify-content:center}
+#vimg{max-width:100%;max-height:100%;transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;background:#fff}
 /* drawer, dialogs, toast */
 #scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .2s;z-index:8}#scrim.on{opacity:1;pointer-events:auto}
 #drawer{position:absolute;top:0;bottom:0;left:0;width:78%;max-width:300px;background:var(--bar);transform:translateX(-102%);transition:transform .2s;z-index:9;display:flex;flex-direction:column;overflow:auto}
@@ -95,6 +103,7 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
     <div class="card"><h4>Quick install</h4><div id="quick"></div></div>
     <div class="card"><h4>Output</h4><pre id="pipout">—</pre></div></div>
   <div class="pad" id="pip-installed" hidden><div class="card"><h4>Installed libraries</h4><div id="inst-list"></div></div><div class="card"><h4>Bundled with PyForge</h4><div id="bun-list"></div></div></div></section>
+<section id="s-output"><div class="pad"><div id="vgrid"></div><div class="empty" id="vempty">Nothing here yet.<br><br>Plots from <b>plt.show()</b>, windows from <b>cv2.imshow()</b> and <b>Image.show()</b> appear here while a script runs.<br><br>Image files in Files open here too.</div></div></section>
 <section id="s-files"><div class="chips"><button class="chip" id="projchip"></button><button class="chip" id="modechip"></button></div>
   <div id="tree"></div><div id="filefoot"><button class="btn" id="open">Open file…</button><button class="btn" id="openDir">Open folder…</button></div></section>
 <section id="s-perms"><div class="pad"><div class="card"><h4>Android permissions</h4><div id="perm-list"></div><div style="margin-top:10px"><button id="perm-all" class="btn fill">Allow all</button></div>
@@ -113,6 +122,7 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
 <button id="fab" class="run"></button>
 <div id="scrim"></div>
 <aside id="drawer"><div id="dhead"><b>PyForge</b><div id="dproj">Workspace</div></div><div id="dlist"></div></aside>
+<div id="viewer"><div id="vbar"><button class="ib" id="vclose"></button><div class="t" id="vtitle"></div><button class="ib" id="vsave" title="Save to phone"></button><button class="ib" id="vdel" title="Remove"></button></div><div id="vwrap"><img id="vimg" alt=""></div></div>
 <div id="dlg"><div id="dlgcard"></div></div><div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -134,13 +144,15 @@ pip:'M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4
 lock:'M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z',
 cloud:'M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z',
 gear:'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+image:'M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z',
+download:'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z',
 enter:'M19 7v4H5.83l3.58-3.59L8 6l-6 6 6 6 1.41-1.41L5.83 13H21V7z'};
 const ic=n=>`<svg viewBox="0 0 24 24"><path d="${IC[n]}"/></svg>`;
 const api=(p,o={})=>fetch('/api/'+p,o).then(async r=>{const t=await r.text();if(!r.ok)throw new Error((JSON.parse(t||'{}').error)||r.status);return t&&r.headers.get('content-type').includes('json')?JSON.parse(t):t});
 const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 let cur=null,tabs=[],dirty=false,saveT=null,logPos=0,logLines=[],partial='',lastUrl=null,screen='editor',st={},settings={theme:'dark',fontSize:14,mode:'console'},
- pickMode='copy',collapsed=new Set(),tree=[],projects={},history=[],hIdx=0,renderKey='',mq=matchMedia('(prefers-color-scheme: dark)');
+ vis=[],visVer=-1,autoOpened=false,wasRunning=false,viewing=null,pickMode='copy',collapsed=new Set(),tree=[],projects={},history=[],hIdx=0,renderKey='',mq=matchMedia('(prefers-color-scheme: dark)');
 const MODES={console:'Python console',flet:'Flet preview',toga:'Toga preview'};
 
 /* ---------- dialogs & toast ---------- */
@@ -199,23 +211,24 @@ function renderTabs(){const box=$('#tabs');box.innerHTML=tabs.map(n=>`<div class
  const on=$('#tabs .on');if(on)on.scrollIntoView({inline:'nearest',block:'nearest'})}
 
 /* ---------- navigation, app bar, drawer ---------- */
-const TITLES={preview:'Preview',terminal:'Terminal',pip:'Pip',files:'Files',perms:'Permissions',export:'Export to GitHub',settings:'Settings'};
+const TITLES={output:'Plots & images',preview:'Preview',terminal:'Terminal',pip:'Pip',files:'Files',perms:'Permissions',export:'Export to GitHub',settings:'Settings'};
 function actionsFor(s){return {editor:[['undo','Undo',()=>{src.focus();document.execCommand('undo')}],['redo','Redo',()=>{src.focus();document.execCommand('redo')}],['save','Save',async()=>{if(await save())toast('Saved')}]],
- preview:[['refresh','Reload',()=>{if(lastUrl)$('#fr').src=lastUrl}]],terminal:[['trash','Clear',async()=>{await post('clearlog');logLines=[];partial='';renderTerm(true)}]],
+ preview:[['refresh','Reload',()=>{if(lastUrl)$('#fr').src=lastUrl}]],terminal:[['image','Plots & images',()=>go('output')],['trash','Clear',async()=>{await post('clearlog');logLines=[];partial='';renderTerm(true)}]],
+ output:[['term','Terminal',()=>go('terminal')],['trash','Clear all',clearVisuals]],
  files:[['newfile','New file',newFile],['newfolder','New folder',newFolder],['refresh','Refresh',loadTree]]}[s]||[]}
 function renderBar(){$('#navbtn').innerHTML=ic(screen==='editor'?'menu':'back');
  $('#title').textContent=screen==='editor'?((cur?cur.split('/').pop():'PyForge')+(dirty?' ●':'')):TITLES[screen];
  const sub=$('#subtitle');sub.style.display=screen==='editor'?'':'none';sub.textContent=MODES[settings.mode]+' ▾';sub.className='tap';
- const a=$('#actions');a.innerHTML='';actionsFor(screen).forEach(([i,t,f])=>{const b=document.createElement('button');b.className='ib';b.title=t;b.innerHTML=ic(i);b.onclick=f;b.onmousedown=e=>e.preventDefault();a.appendChild(b)});fabUpdate()}
+ const a=$('#actions');a.innerHTML='';actionsFor(screen).forEach(([i,t,f])=>{const b=document.createElement('button');b.className='ib';b.title=t;b.innerHTML=ic(i);if(i==='image')b.dataset.badge=vis.length;b.onclick=f;b.onmousedown=e=>e.preventDefault();a.appendChild(b)});fabUpdate()}
 $('#navbtn').onclick=()=>screen==='editor'?drawer(true):go('editor');
 $('#titlebox').onclick=async()=>{if(screen!=='editor')return;const v=await choose('Run mode',Object.entries(MODES).map(([value,label])=>({label,value})));if(v)setSetting('mode',v)};
 function drawer(on){$('#drawer').classList.toggle('on',on);$('#scrim').classList.toggle('on',on)}$('#scrim').onclick=()=>drawer(false);
 const DITEMS=[['newfile','New file',()=>{go('editor');newFile()}],['folder','Files',()=>go('files')],['folderopen','Open file…',()=>{go('files');pickFrom('file')}],['newfolder','Open folder…',()=>{go('files');pickFrom('folder')}],null,
- ['term','Terminal',()=>go('terminal')],['pip','Pip',()=>go('pip')],null,['lock','Permissions',()=>go('perms')],['cloud','Export to GitHub',()=>go('export')],['gear','Settings',()=>go('settings')]];
+ ['term','Terminal',()=>go('terminal')],['pip','Pip',()=>go('pip')],['image','Plots & images',()=>go('output')],null,['lock','Permissions',()=>go('perms')],['cloud','Export to GitHub',()=>go('export')],['gear','Settings',()=>go('settings')]];
 $('#dlist').innerHTML=DITEMS.map((d,i)=>d?`<button class="ditem" data-i="${i}">${ic(d[0])}<span>${d[1]}</span></button>`:'<hr>').join('');
 $$('.ditem').forEach(b=>b.onclick=()=>{drawer(false);DITEMS[b.dataset.i][2]()});
 function go(s){screen=s;document.body.dataset.s=s;$$('main>section').forEach(x=>x.classList.toggle('on',x.id==='s-'+s));drawer(false);renderBar();
- if(s==='files')loadTree();if(s==='pip')pipRefresh();if(s==='perms')perms();if(s==='export')expRefresh();if(s==='settings')applySettings();
+ if(s==='files')loadTree();if(s==='output')refreshVisuals();if(s==='pip')pipRefresh();if(s==='perms')perms();if(s==='export')expRefresh();if(s==='settings')applySettings();
  if(s==='terminal'){renderTerm(true);setTimeout(()=>$('#tin').focus(),60)}if(s==='editor'){paint()}}
 
 /* ---------- run / stop ---------- */
@@ -224,7 +237,7 @@ function fabUpdate(){const f=$('#fab'),stuck=st.stuck>0&&!st.running;f.hidden=!(
 $('#fab').onclick=()=>{if(st.stuck>0&&!st.running)doRestart();else if(st.running)doStop();else doRun()};
 async function doRun(){if(!cur){toast('Open or create a file first');return}if(!await save())return;const mode=settings.mode;
  $('#fr').hidden=true;$('#fr').src='about:blank';lastUrl=null;$('#ph').hidden=false;$('#ph').textContent='Starting…';
- await post('clearlog');logLines=[];partial='';
+ await post('clearlog');logLines=[];partial='';autoOpened=false;
  try{await post('run',{name:cur,backend:mode});st.running=true;fabUpdate();go(mode==='flet'?'preview':'terminal')}catch(e){toast(e.message);logLines.push('[run] '+e.message);go('terminal')}}
 async function doStop(){try{const r=await post('stop');$('#fr').hidden=true;$('#ph').hidden=false;st.running=false;st.stuck=r.stuck;
  $('#ph').textContent=r.stuck?r.stuck+' thread(s) would not stop. Tap ↻ to restart PyForge.':'Stopped.';fabUpdate()}catch(e){toast(e.message)}}
@@ -247,11 +260,11 @@ async function loadTree(){try{[tree,projects]=await Promise.all([api('tree'),api
  $('#projchip').innerHTML=ic(projects.inplace?'folderopen':'folder')+'<span>'+esc(projects.name)+(projects.inplace?' (in place)':'')+' ▾</span>';
  $('#modechip').textContent=pickMode==='copy'?'Open: copy to workspace':'Open: run in place';$('#dproj').textContent=projects.name;renderTree()}
 function renderTree(){const box=$('#tree');const rows=tree.filter(e=>{const p=e.path.split('/');for(let i=1;i<p.length;i++)if(collapsed.has(p.slice(0,i).join('/')))return false;return true});
- box.innerHTML=rows.length?rows.map(e=>{const p=e.path.split('/'),name=p[p.length-1],icon=e.dir?(collapsed.has(e.path)?'folder':'folderopen'):'file';
+ box.innerHTML=rows.length?rows.map(e=>{const p=e.path.split('/'),name=p[p.length-1],icon=e.dir?(collapsed.has(e.path)?'folder':'folderopen'):isImg(name)?'image':'file';
   return `<div class="trow${e.dir?' dir':''}${e.path===cur?' cur':''}" data-p="${esc(e.path)}" data-d="${e.dir?1:0}" style="padding-left:${12+(p.length-1)*20}px">${ic(icon)}<span class="nm">${esc(name)}</span><button class="ib sm" data-m="1">${ic('more')}</button></div>`}).join(''):
   '<div class="empty">This project is empty.<br>Tap the file icon above to create one, or open files from your phone below.</div>';
  $$('#tree .trow').forEach(r=>r.onclick=e=>{const p=r.dataset.p;if(e.target.closest('[data-m]'))return rowMenu(p,r.dataset.d==='1');
-  if(r.dataset.d==='1'){collapsed.has(p)?collapsed.delete(p):collapsed.add(p);renderTree()}else openFile(p)})}
+  if(r.dataset.d==='1'){collapsed.has(p)?collapsed.delete(p):collapsed.add(p);renderTree()}else if(isImg(p))openViewer({src:'/api/raw?name='+encodeURIComponent(p)+'&t='+Date.now(),title:p.split('/').pop(),name:p});else openFile(p)})}
 async function rowMenu(p,isDir){const items=[{label:'Rename',value:'ren'},{label:'Delete',value:'del'}];if(!isDir&&/\.py$/.test(p))items.unshift({label:'Run this file',value:'run'});
  const v=await choose(p,items);if(v==='run'){if(await openFile(p))doRun()}else if(v==='ren'){const r=await askText('Rename',p);if(r&&r.text&&r.text!==p)fsOp({op:'rename',name:p,to:r.text},()=>{const re=x=>x===p?r.text:x.startsWith(p+'/')?r.text+x.slice(p.length):x;tabs=tabs.map(re);if(cur)cur=re(cur)})}
  else if(v==='del'&&await confirmBox('Delete '+p.split('/').pop()+'?',isDir?'The folder and everything in it will be deleted.':'This cannot be undone.'))fsOp({op:'delete',name:p},()=>{const gone=x=>x===p||x.startsWith(p+'/');tabs=tabs.filter(x=>!gone(x));if(cur&&gone(cur)){cur=null;src.value='';dirty=false;paint()}})}
@@ -269,9 +282,33 @@ async function pickFrom(kind){await save();const prev=cur;try{let s=await post('
   if(s.switched||s.files.length){if(s.switched){tabs=[];cur=null}await showProject(s.files.find(n=>/\.py$/.test(n))||s.files[0]);go('editor')}}catch(e){toast(e.message);logLines.push('[open] '+e.message)}}
 $('#open').onclick=()=>pickFrom('file');$('#openDir').onclick=()=>pickFrom('folder');
 
+/* ---------- plots & images ---------- */
+const isImg=n=>/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(n);
+async function refreshVisuals(){try{const d=await api('visuals');vis=d.items;visVer=d.version;renderVisuals();renderBar();
+ if(viewing&&viewing.id!=null){const it=vis.find(x=>x.id===viewing.id);if(!it)closeViewer();else{$('#vimg').src='/api/visual?id='+it.id+'&rev='+it.rev;$('#vtitle').textContent=it.title}}}catch(e){}}
+function renderVisuals(){$('#vempty').hidden=vis.length>0;$('#vgrid').innerHTML=vis.map(v=>`<div class="vcard" data-id="${v.id}"><div class="th"><img src="/api/visual?id=${v.id}&rev=${v.rev}" alt=""></div><div class="ct">${esc(v.title)}</div></div>`).join('');
+ $$('.vcard').forEach(c=>c.onclick=()=>{const v=vis.find(x=>x.id===+c.dataset.id);if(v)openViewer({id:v.id,title:v.title,src:'/api/visual?id='+v.id+'&rev='+v.rev})})}
+async function clearVisuals(){await post('visuals',{op:'clear'});await refreshVisuals()}
+const V={s:1,x:0,y:0};
+function vApply(){$('#vimg').style.transform=`translate(${V.x}px,${V.y}px) scale(${V.s})`}
+function vReset(){V.s=1;V.x=V.y=0;vApply()}
+function openViewer(v){viewing=v;vReset();$('#vimg').src=v.src;$('#vtitle').textContent=v.title;$('#vdel').hidden=v.id==null;$('#viewer').classList.add('on')}
+function closeViewer(){viewing=null;$('#viewer').classList.remove('on');$('#vimg').removeAttribute('src')}
+$('#vclose').innerHTML=ic('close');$('#vsave').innerHTML=ic('download');$('#vdel').innerHTML=ic('trash');$('#vclose').onclick=closeViewer;
+$('#vdel').onclick=async()=>{if(viewing&&viewing.id!=null){await post('visuals',{op:'delete',id:viewing.id});closeViewer();refreshVisuals()}};
+$('#vsave').onclick=async()=>{if(!viewing)return;try{let s=await post('visual/save',viewing.id!=null?{id:viewing.id}:{name:viewing.name});
+ while(s.pending){await new Promise(r=>setTimeout(r,500));s=await api('visual/save')}toast(s.error?'Save failed: '+s.error:s.saved?'Saved '+s.saved:'Cancelled')}catch(e){toast(e.message)}};
+(()=>{const w=$('#vwrap');let p0=null,d0=0,s0=1,last=0;const dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+ w.addEventListener('touchstart',e=>{if(e.touches.length===2){d0=dist(e.touches);s0=V.s}else{p0={x:e.touches[0].clientX-V.x,y:e.touches[0].clientY-V.y}}},{passive:true});
+ w.addEventListener('touchmove',e=>{if(e.touches.length===2){V.s=Math.min(8,Math.max(1,s0*dist(e.touches)/d0));if(V.s===1)V.x=V.y=0;vApply()}
+  else if(p0&&V.s>1){V.x=e.touches[0].clientX-p0.x;V.y=e.touches[0].clientY-p0.y;vApply()}},{passive:true});
+ w.addEventListener('touchend',e=>{if(e.touches.length===0){const n=Date.now();if(n-last<300){V.s>1?vReset():(V.s=2.5,vApply())}last=n;p0=null}});
+ w.addEventListener('dblclick',()=>{V.s>1?vReset():(V.s=2.5,vApply())});
+ w.addEventListener('wheel',e=>{e.preventDefault();V.s=Math.min(8,Math.max(1,V.s*Math.exp(-e.deltaY/300)));if(V.s===1)V.x=V.y=0;vApply()},{passive:false})})();
+
 /* ---------- pip ---------- */
 let pipTab='install',instNames=new Set();
-const QUICK=[['numpy','Arrays and math'],['pandas','Data analysis'],['matplotlib','Plots'],['pillow','Images'],['requests','HTTP client'],['httpx','Async HTTP client'],['beautifulsoup4','HTML parsing'],['pyyaml','YAML files'],['rich','Pretty console output'],['sympy','Symbolic math'],['scipy','Scientific computing'],['flet-map','Flet maps'],['flet-permission-handler','Flet permissions'],['flet-ads','Flet ads']];
+const QUICK=[['numpy','Arrays and math'],['pandas','Data analysis'],['matplotlib','Plots'],['pillow','Images'],['opencv-python-headless','Computer vision'],['requests','HTTP client'],['httpx','Async HTTP client'],['beautifulsoup4','HTML parsing'],['pyyaml','YAML files'],['rich','Pretty console output'],['sympy','Symbolic math'],['scipy','Scientific computing'],['flet-map','Flet maps'],['flet-permission-handler','Flet permissions'],['flet-ads','Flet ads']];
 $$('.pipbar button').forEach(b=>b.onclick=()=>{pipTab=b.dataset.pt;pipRefresh()});
 async function pipRefresh(){$$('.pipbar button').forEach(b=>b.classList.toggle('on',b.dataset.pt===pipTab));$('#pip-install').hidden=pipTab!=='install';$('#pip-installed').hidden=pipTab!=='installed';
  try{const d=await api('packages');instNames=new Set(d.installed.map(p=>p.name.toLowerCase().replace(/[-_.]+/g,'-')));
@@ -307,7 +344,8 @@ $('#exp-go').onclick=async()=>{const b=$('#exp-go'),m=$('#exp-msg');b.disabled=t
 
 /* ---------- polling ---------- */
 async function poll(once){try{const l=await api('log?since='+logPos);logPos=l.next;partial=l.partial||'';if(l.lines.length){logLines.push(...l.lines);if(logLines.length>1500)logLines=logLines.slice(-1200)}
- const s=await api('state');st=s;if(s.url&&s.url!==lastUrl){lastUrl=s.url;$('#fr').src=s.url;$('#fr').hidden=false;$('#ph').hidden=true}
+ const s=await api('state');st=s;if(s.running&&!wasRunning)autoOpened=false;wasRunning=s.running;
+ if(s.visuals!==visVer){await refreshVisuals();if(vis.length&&!autoOpened&&screen==='terminal'){autoOpened=true;go('output')}}if(s.url&&s.url!==lastUrl){lastUrl=s.url;$('#fr').src=s.url;$('#fr').hidden=false;$('#ph').hidden=true}
  if(!s.running&&s.error&&$('#ph').textContent==='Starting…')$('#ph').textContent='Failed: '+s.error;
  if(screen==='terminal'){termUI();renderTerm()}if(screen==='pip')pipOut();fabUpdate()}catch(e){}
  if(!once)setTimeout(poll,(screen==='terminal'||st.running)?400:1000)}

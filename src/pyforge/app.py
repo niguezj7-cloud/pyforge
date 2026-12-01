@@ -24,6 +24,7 @@ class PyForge(toga.App):
 
         self.pick = {"pending": False, "files": [], "error": None}
         self.export_state = {"pending": False, "error": None, "saved": None}
+        self.save_state = {"pending": False, "error": None, "saved": None}
         self.log = logbuf.LogBuffer()
         self.log.install()
         pkgmgr.ensure_on_path()
@@ -98,6 +99,21 @@ class PyForge(toga.App):
         finally:
             if zip_path is not None:
                 zip_path.unlink(missing_ok=True)
+
+    # ---- "save image to phone" from the Plots & images screen
+    def save_file(self, path, filename, mime):
+        if self.save_state["pending"]:
+            return
+        self.save_state = {"pending": True, "error": None, "saved": None}
+        asyncio.run_coroutine_threadsafe(self._save_file(path, filename, mime), self.loop)
+
+    async def _save_file(self, path, filename, mime):
+        try:
+            ok = await filepick.save_document(self, filename, path, mime)
+            self.save_state = {"pending": False, "error": None, "saved": filename if ok else None}
+        except Exception as e:  # noqa
+            self.log.info(f"[save] {type(e).__name__}: {e}")
+            self.save_state = {"pending": False, "error": str(e), "saved": None}
 
     # ---- last resort for Stop: relaunch the whole app (kills every thread and process)
     def restart(self):

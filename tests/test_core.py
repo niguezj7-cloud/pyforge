@@ -614,5 +614,123 @@ class FsAndSettings(unittest.TestCase):
         finally:
             httpd.shutdown()
 
+
+class Visuals(unittest.TestCase):
+    def setUp(self):
+        from pyforge import visuals
+        self.v = visuals
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        visuals.clear()
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+
+    def test_store_keyed_updates_delete_and_cap(self):
+        a = self.v.add_png(self.PNG, "one")
+        k1 = self.v.add_png(self.PNG, "live", key="k")
+        k2 = self.v.add_png(self.PNG, "live", key="k")
+        self.assertEqual(k1, k2)
+        self.assertEqual([i["rev"] for i in self.v.listing()], [1, 2])
+        self.v.finalize("k")
+        self.assertNotEqual(self.v.add_png(self.PNG, "live", key="k"), k1)
+        self.v.delete(a)
+        self.assertEqual(len(self.v.listing()), 2)
+        with self.assertRaises(KeyError):
+            self.v.path_of(a)
+        for i in range(60):
+            self.v.add_png(self.PNG, f"n{i}")
+        self.assertEqual(len(self.v.listing()), self.v.MAX_ITEMS)
+        ver = self.v.version()
+        self.v.clear()
+        self.assertEqual(self.v.listing(), [])
+        self.assertGreater(self.v.version(), ver)
+
+    def test_hooks_catch_late_imports_in_a_fresh_process(self):
+        import subprocess, textwrap
+        home = tempfile.mkdtemp()
+        code = textwrap.dedent(f"""
+            import sys, json
+            sys.path.insert(0, {str(Path(__file__).resolve().parents[1] / "src")!r})
+            from pyforge import paths, visuals
+            paths.set_home({home!r})
+            visuals.install()
+            import matplotlib.pyplot as plt, numpy as np, cv2
+            from PIL import Image
+            plt.plot([1, 2, 3]); plt.title("My plot"); plt.show()
+            img = np.zeros((20, 20, 3), np.uint8)
+            cv2.namedWindow("w"); cv2.imshow("w", img); img[:] = 255; cv2.imshow("w", img)
+            print("key", cv2.waitKey(1)); cv2.destroyAllWindows()
+            Image.new("RGB", (8, 8), "red").show(title="pil")
+            Image.new("P", (8, 8)).show()
+            print("ITEMS", json.dumps(visuals.listing()))
+            print("OPEN_FIGS", len(plt.get_fignums()), "BACKEND", plt.get_backend())
+        """)
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr[-1500:])
+        items = json.loads(out.stdout.split("ITEMS ")[1].splitlines()[0])
+        self.assertEqual([i["title"] for i in items], ["My plot", "w", "pil", "Image"])
+        self.assertEqual(items[1]["rev"], 2)  # same OpenCV window updated in place
+        self.assertIn("key -1", out.stdout)
+        self.assertIn("OPEN_FIGS 0", out.stdout)
+        self.assertIn("backend agg", out.stdout.lower())
+        for i in items:
+            data = (Path(home) / "cache" / "visuals" / f"{i['id']}.png").read_bytes()
+            self.assertTrue(data.startswith(b"\x89PNG"))
+
+    def test_console_script_plots_and_live_pause(self):
+        log = logbuf.LogBuffer()
+        streams = (sys.stdout, sys.stderr)
+        log.install()
+        r = runner_mod.Runner(log)
+        try:
+            (paths.workspace() / "plot.py").write_text(
+                "import matplotlib.pyplot as plt\n"
+                "for i in range(3):\n"
+                "    plt.clf(); plt.plot([0, i, 2]); plt.title('live'); plt.pause(0.01)\n"
+                "plt.show()\n"
+                "plt.figure(); plt.bar([1, 2], [3, 4]); plt.suptitle('bars'); plt.show()\n")
+            r.run("plot.py", "console")
+            end = time.time() + 30
+            while time.time() < end and r.state["running"]:
+                time.sleep(0.05)
+            self.assertFalse(r.state["running"], log.read()[1])
+            self.assertEqual([i["title"] for i in self.v.listing()], ["live", "bars"])  # live frame finalised, not duplicated
+            self.assertEqual(self.v.listing()[0]["rev"], 4)  # 3 pauses + final show
+            r.run("plot.py", "console")  # a new run starts with a clean slate
+            time.sleep(0.05)
+        finally:
+            r.stop()
+            sys.stdout, sys.stderr = streams
+
+    def test_visual_routes_and_raw_images(self):
+        import threading
+        (paths.workspace() / "pic.png").write_bytes(self.PNG)
+        (paths.workspace() / "a.py").write_text("x = 1\n")
+        fake = types.SimpleNamespace(state={"running": False}, stop=lambda: 0)
+        httpd = __import__("http.server", fromlist=["x"]).ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(fake, logbuf.LogBuffer(), "t"))
+        threading.Thread(target=httpd.serve_forever, daemon=True, name="pyforge-http").start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}/api/"
+
+        def call(path, body=None, raw=False):
+            req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(),
+                                         method="GET" if body is None else "POST", headers={"Cookie": "pf=t"})
+            resp = urllib.request.urlopen(req)
+            return (resp.read(), resp.headers["Content-Type"]) if raw else json.loads(resp.read())
+
+        try:
+            iid = self.v.add_png(self.PNG, "chart")
+            self.assertEqual(call("visuals")["items"][0]["title"], "chart")
+            self.assertEqual(call(f"visual?id={iid}", raw=True), (self.PNG, "image/png"))
+            self.assertEqual(call("raw?name=pic.png", raw=True), (self.PNG, "image/png"))
+            self.assertEqual(call("state")["visuals"], self.v.version())
+            with self.assertRaises(urllib.error.HTTPError):
+                call("raw?name=a.py", raw=True)  # only images are served raw
+            with self.assertRaises(urllib.error.HTTPError):
+                call("visual?id=9999", raw=True)
+            call("visuals", {"op": "delete", "id": iid})
+            self.assertEqual(call("visuals")["items"], [])
+        finally:
+            httpd.shutdown()
+
 if __name__ == "__main__":
     unittest.main()

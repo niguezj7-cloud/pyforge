@@ -13,7 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import exporter, paths, perms, pkgmgr, termcmd
+import mimetypes
+
+from . import exporter, paths, perms, pkgmgr, termcmd, visuals
 from .templates import TEMPLATES
 
 STATIC = Path(__file__).parent / "static"
@@ -108,9 +110,48 @@ def make_handler(runner, log, token):
 
         def _api(self, method, route, q):
             if route == "state":
-                return self._send(200, dict(runner.state, prompt=term.prompt(), busy=term.busy))
+                return self._send(200, dict(runner.state, prompt=term.prompt(), busy=term.busy, visuals=visuals.version()))
             if route == "files":
                 return self._send(200, paths.list_files())
+            if route == "visuals":
+                if method == "POST":
+                    d = self._json()
+                    if d.get("op") == "clear":
+                        visuals.clear()
+                    elif d.get("op") == "delete":
+                        visuals.delete(int(d.get("id", 0)))
+                    else:
+                        raise ValueError("unknown operation")
+                return self._send(200, {"version": visuals.version(), "items": visuals.listing()})
+            if route == "visual":
+                try:
+                    p = visuals.path_of(int((q.get("id") or ["0"])[0]))
+                except (KeyError, ValueError):
+                    return self._send(404, {"error": "no such image"})
+                return self._send(200, p.read_bytes(), "image/png")
+            if route == "raw":
+                p = self._name(q)
+                ctype = mimetypes.guess_type(p.name)[0] or ""
+                if not ctype.startswith("image/") or not p.is_file():
+                    raise ValueError("not an image file")
+                return self._send(200, p.read_bytes(), ctype)
+            if route == "visual/save":
+                host = getattr(runner, "host", None)
+                if not hasattr(host, "save_file"):
+                    raise ValueError("saving is only available on Android")
+                if method == "POST":
+                    d = self._json()
+                    if d.get("id") is not None:
+                        iid = int(d["id"])
+                        title = next((i["title"] for i in visuals.listing() if i["id"] == iid), "image")
+                        p, fname, ctype = visuals.path_of(iid), paths.safe_name(title, "image") + ".png", "image/png"
+                    else:
+                        p = self._name({"name": [d.get("name", "")]})
+                        fname, ctype = p.name, mimetypes.guess_type(p.name)[0] or "image/png"
+                        if not ctype.startswith("image/") or not p.is_file():
+                            raise ValueError("not an image file")
+                    host.save_file(p, fname, ctype)
+                return self._send(200, dict(host.save_state))
             if route == "tree":
                 return self._send(200, paths.list_tree())
             if route == "settings":

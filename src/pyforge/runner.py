@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import consoleio, paths, procs
+from . import consoleio, paths, procs, visuals
 
 
 def _free_port():
@@ -65,6 +65,8 @@ class Runner:
             # snapshot what already exists so Stop only kills what the script starts
             self._threads_before = procs.thread_idents()
             self._procs_before = procs.descendants()
+            visuals.install()
+            visuals.on_run_start()
             self._prepare_paths(path)
             self._purge_user_modules()
             self.log.info(f"--- running {name} [{backend}] ---")

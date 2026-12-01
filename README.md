@@ -29,6 +29,11 @@ Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Termin
 - **Pip**: INSTALL (type names, or tap a Quick install entry) and INSTALLED (uninstall with the bin icon), with live output.
 - **Files**: project tree (folders collapse; ⋮ on a row → Run / Rename / Delete), new file / new folder, project switcher,
   and *Open file… / Open folder…* with the *copy to workspace* / *run in place* choice.
+- **Plots & images** (menu, or the image icon in the Terminal bar): `plt.show()`, `plt.pause()` (live updating), `Figure.show()`,
+  `cv2.imshow()` (a window name keeps updating in place, `waitKey` just sleeps) and PIL `Image.show()` are redirected into
+  a gallery with a full-screen viewer (pinch / double-tap to zoom, save to phone, remove). The screen opens by itself when
+  the first image of a run arrives. matplotlib runs on the Agg backend. Image files in Files open in the same viewer.
+  For OpenCV install `opencv-python-headless` from the Pip screen.
 - **Settings**: theme (Auto/Dark/Light), editor font size, default run mode.
 
 - **Stop (■)** ends the script, then kills child processes it started and injects `SystemExit` into

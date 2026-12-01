@@ -223,7 +223,7 @@ async def pick(app, kind, mode):
     return new_root, await loop.run_in_executor(procs.EXECUTOR, work)
 
 
-async def save_document(app, filename, src_path):
+async def save_document(app, filename, src_path, mime="application/zip"):
     """Let the user choose where to save `src_path` (Android 'save as' dialog, no storage permission
     needed). Returns True when written, False when cancelled."""
     from java import jclass
@@ -233,7 +233,7 @@ async def save_document(app, filename, src_path):
     Intent = jclass("android.content.Intent")
     intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
     intent.addCategory(Intent.CATEGORY_OPENABLE)
-    intent.setType("application/zip")
+    intent.setType(mime)
     intent.putExtra(Intent.EXTRA_TITLE, filename)
     result = await impl.intent_result(intent)
     if result["resultCode"] != RESULT_OK or result["resultData"] is None:
