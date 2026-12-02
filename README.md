@@ -19,6 +19,10 @@ Locally: `pip install briefcase && briefcase package android -p debug-apk`.
 
 ## Screens (Pydroid-3-style)
 Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Terminal, Pip, Permissions, Export to GitHub, Settings.
+- **Main tabs** (under the top bar): **Editor · Preview · Terminal**. Tap to switch; nothing reloads, so a Flet/Flask page keeps its
+  state while you edit code. A green dot on Preview means an app is being served, an amber dot on Terminal means unread output.
+  Run jumps to Preview (Flet/Web) or Terminal (Python console); switch back any time. ☰ on any main tab opens the menu; other
+  screens (Files, Pip, Plots & images, ...) show a back arrow that returns to the tab you came from.
 - **Editor**: dark (or light) theme, syntax colours, line numbers, current-line highlight, auto-indent, undo/redo,
   open-file tabs, a symbol row above the keyboard, autosave (💾 saves now). The yellow ▶ runs the file; while it runs
   it turns into a red ■ (↻ if a thread can't be stopped; tap it to relaunch PyForge). Tap the subtitle to pick the
@@ -29,6 +33,13 @@ Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Termin
 - **Pip**: INSTALL (type names, or tap a Quick install entry) and INSTALLED (uninstall with the bin icon), with live output.
 - **Files**: project tree (folders collapse; ⋮ on a row → Run / Rename / Delete), new file / new folder, project switcher,
   and *Open file… / Open folder…* with the *copy to workspace* / *run in place* choice.
+- **Web mode (Flask / Django)**: set the run mode to *Web* (tap the editor subtitle, or Settings). `app.run()` in a Flask
+  script is intercepted and the app is served by PyForge on a free local port and shown in **Preview** (with an address
+  bar for other pages, e.g. `/admin/`). A script that only defines `app` / `application` (any WSGI app) works too. For
+  Django run `manage.py` (no arguments or `runserver`): other commands such as `migrate` run normally, so do
+  `python manage.py migrate` in the Terminal first. Request logs appear in the Terminal. Install `flask` or `django`
+  from the Pip screen. The `X-Frame-Options` header is removed so Django pages can show in the preview frame.
+  In Python console mode `app.run()` is left alone. (FastAPI/ASGI apps are not covered.)
 - **Plots & images** (menu, or the image icon in the Terminal bar): `plt.show()`, `plt.pause()` (live updating), `Figure.show()`,
   `cv2.imshow()` (a window name keeps updating in place, `waitKey` just sleeps) and PIL `Image.show()` are redirected into
   a gallery with a full-screen viewer (pinch / double-tap to zoom, save to phone, remove). The screen opens by itself when
@@ -36,9 +47,11 @@ Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Termin
   For OpenCV install `opencv-python-headless` from the Pip screen.
 - **Settings**: theme (Auto/Dark/Light), editor font size, default run mode.
 
-- **Stop (■)** ends the script, then kills child processes it started and injects `SystemExit` into
-  threads it left running. If a thread is stuck in native code the button becomes **↻**; tap it to
-  relaunch PyForge, which ends everything.
+- **Stop (■)** ends the script and everything it started: the preview server, child processes, thread pools (shut down),
+  background event loops (stopped), and any thread still running its code (`SystemExit`). Threads that are only *waiting*
+  (idle workers of a web server, say) are left parked; they use no CPU and need no restart, and Stop says how many. Only a
+  thread still running native code gets reported, with where it is (file:line function) in the Terminal; then the button
+  becomes **↻**, which relaunches PyForge.
 - **Projects**: the Files screen has a project chip, an open-mode chip (*copy to workspace* / *run in place*),
   and **Open file…** / **Open folder…**.
   - *Open folder + Copy*: the whole folder (subfolders included) is copied to `workspace/<name>` and becomes

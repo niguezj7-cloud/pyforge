@@ -24,6 +24,10 @@ input,select{background:var(--bg);border:1px solid var(--line);border-radius:6px
 #subtitle{font-size:12px;color:var(--dim);white-space:nowrap}#subtitle.tap{color:var(--accT)}
 #actions{display:flex;flex:none}
 #tabs{display:flex;overflow-x:auto;background:var(--bar2);border-bottom:1px solid var(--line);flex:none;scrollbar-width:none}
+#maintabs{display:flex;background:var(--bar);flex:none;border-bottom:1px solid var(--line)}body:not(.main) #maintabs{display:none}
+#maintabs button{flex:1;padding:12px 4px 10px;color:var(--dim);font-weight:600;font-size:13px;letter-spacing:.07em;text-transform:uppercase;border-bottom:3px solid transparent}
+#maintabs button.on{color:var(--text);border-bottom-color:var(--acc)}
+.dot{display:none;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-left:6px;vertical-align:middle}.dot.on{display:inline-block}.dot.unread{background:var(--acc)}
 body:not([data-s=editor]) #tabs{display:none}#tabs:empty{display:none}
 .tab{display:flex;align-items:center;gap:2px;padding:0 4px 0 12px;height:38px;color:var(--dim);white-space:nowrap;border-bottom:3px solid transparent;flex:none}
 .tab.on{color:var(--text);border-bottom-color:var(--accT)}.tab .ib{width:28px;height:28px}.tab .ib svg{width:16px;height:16px}
@@ -45,6 +49,7 @@ border-right:1px solid var(--line);overflow:hidden;white-space:pre;user-select:n
 #fab svg{width:30px;height:30px}#fab.run{background:var(--acc);color:var(--onacc)}#fab.stop{background:var(--bad);color:#fff}
 body[data-s=terminal] #fab{bottom:76px}body[data-s=preview] #fab{bottom:16px}
 /* preview + terminal */
+#prevbar{display:flex;align-items:center;gap:4px;padding:4px 4px 4px 8px;background:var(--bar2);border-bottom:1px solid var(--line);flex:none}#prevbar input{flex:1;min-width:0;padding:7px 10px;font:14px ui-monospace,monospace}
 iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--dim)}
 #term{flex:1;margin:0;padding:10px;overflow:auto;background:var(--term);color:var(--termfg);font:13px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
 #tinrow{display:flex;align-items:center;background:var(--term);border-top:1px solid var(--line);padding:2px 4px 2px 10px;flex:none}
@@ -88,13 +93,14 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
 #dlgcard h3{margin:0 0 10px;font-size:18px;font-weight:500}#dlgcard p{margin:0 0 10px;color:var(--dim)}#dlgcard input,#dlgcard select{width:100%;margin-bottom:10px}
 #dlgcard .btns{display:flex;justify-content:flex-end;gap:4px;margin-top:6px}.opt{display:block;width:100%;text-align:left;padding:13px 4px;border-bottom:1px solid var(--line);color:var(--text)}
 #toast{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);background:#424242;color:#fff;padding:10px 16px;border-radius:6px;z-index:30;opacity:0;transition:opacity .2s;pointer-events:none;max-width:86%;text-align:center}#toast.on{opacity:1}
-</style></head><body data-s="editor">
+</style></head><body data-s="editor" class="main">
 <header id="bar"><button class="ib" id="navbtn"></button>
   <div id="titlebox"><div id="title">PyForge</div><div id="subtitle"></div></div><div id="actions"></div></header>
+<nav id="maintabs"><button data-t="editor" class="on">Editor</button><button data-t="preview">Preview<i class="dot" id="dot-preview"></i></button><button data-t="terminal">Terminal<i class="dot unread" id="dot-terminal"></i></button></nav>
 <div id="tabs"></div>
 <main>
 <section id="s-editor" class="on"><div class="ed"><pre id="ln" aria-hidden="true">1</pre><div class="code"><div id="cl"></div><pre id="hl"></pre><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div><div id="keys"></div></section>
-<section id="s-preview"><div id="ph">Press Run. Flet apps appear here; Toga apps take over the whole screen.</div><iframe id="fr" hidden></iframe></section>
+<section id="s-preview"><div id="prevbar" hidden><input id="prevpath" value="/" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"><button class="ib" id="prevgo"></button></div><div id="ph">Press Run. Flet and Flask/Django apps appear here; Toga apps take over the whole screen.</div><iframe id="fr" hidden></iframe></section>
 <section id="s-terminal"><pre id="term"></pre><div id="tinrow"><span id="ps">~ $</span><input id="tin" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="command or pip install …"><button class="ib" id="tgo"></button></div></section>
 <section id="s-pip"><div class="pipbar"><button data-pt="install" class="on">INSTALL</button><button data-pt="installed">INSTALLED</button></div>
   <div class="pad" id="pip-install">
@@ -116,8 +122,8 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
   <div class="tag" id="exp-msg" style="margin-top:8px">Saves a zip with your project, build config and a GitHub Actions workflow that builds the APK.</div></div></div></section>
 <section id="s-settings"><div class="pad"><div class="card"><h4>Theme</h4><div class="seg" id="set-theme"><button data-v="auto">Auto</button><button data-v="dark">Dark</button><button data-v="light">Light</button></div></div>
   <div class="card"><h4>Editor font size</h4><div style="display:flex;align-items:center;gap:16px"><button class="btn" id="fs-" style="border:1px solid var(--line)">A−</button><b id="fsv">14</b><button class="btn" id="fs+" style="border:1px solid var(--line)">A+</button></div></div>
-  <div class="card"><h4>Run mode</h4><div class="seg" id="set-mode"><button data-v="console">Python</button><button data-v="flet">Flet</button><button data-v="toga">Toga</button></div>
-  <div class="tag" style="margin-top:8px"><b>Python</b>: plain scripts, output and input() in the Terminal. <b>Flet</b>: apps shown in Preview. <b>Toga</b>: scripts with build(app), shown full screen.</div></div></div></section>
+  <div class="card"><h4>Run mode</h4><div class="seg" id="set-mode"><button data-v="console">Python</button><button data-v="flet">Flet</button><button data-v="toga">Toga</button><button data-v="web">Web</button></div>
+  <div class="tag" style="margin-top:8px"><b>Python</b>: plain scripts, output and input() in the Terminal. <b>Flet</b>: apps shown in Preview. <b>Toga</b>: scripts with build(app), shown full screen. <b>Web</b>: Flask or Django apps shown in Preview (<b>app.run()</b> or <b>manage.py</b>).</div></div></div></section>
 </main>
 <button id="fab" class="run"></button>
 <div id="scrim"></div>
@@ -152,8 +158,8 @@ const api=(p,o={})=>fetch('/api/'+p,o).then(async r=>{const t=await r.text();if(
 const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 let cur=null,tabs=[],dirty=false,saveT=null,logPos=0,logLines=[],partial='',lastUrl=null,screen='editor',st={},settings={theme:'dark',fontSize:14,mode:'console'},
- vis=[],visVer=-1,autoOpened=false,wasRunning=false,viewing=null,pickMode='copy',collapsed=new Set(),tree=[],projects={},history=[],hIdx=0,renderKey='',mq=matchMedia('(prefers-color-scheme: dark)');
-const MODES={console:'Python console',flet:'Flet preview',toga:'Toga preview'};
+ vis=[],visVer=-1,autoOpened=false,wasRunning=false,viewing=null,MAIN=['editor','preview','terminal'],lastMain='editor',unreadTerm=false,pickMode='copy',collapsed=new Set(),tree=[],projects={},history=[],hIdx=0,renderKey='',mq=matchMedia('(prefers-color-scheme: dark)');
+const MODES={console:'Python console',flet:'Flet preview',toga:'Toga preview',web:'Web app (Flask/Django)'};
 
 /* ---------- dialogs & toast ---------- */
 function dlg({title,message,input,select,list,buttons=[]}){return new Promise(res=>{const sc=$('#dlg'),c=$('#dlgcard');
@@ -213,24 +219,27 @@ function renderTabs(){const box=$('#tabs');box.innerHTML=tabs.map(n=>`<div class
 /* ---------- navigation, app bar, drawer ---------- */
 const TITLES={output:'Plots & images',preview:'Preview',terminal:'Terminal',pip:'Pip',files:'Files',perms:'Permissions',export:'Export to GitHub',settings:'Settings'};
 function actionsFor(s){return {editor:[['undo','Undo',()=>{src.focus();document.execCommand('undo')}],['redo','Redo',()=>{src.focus();document.execCommand('redo')}],['save','Save',async()=>{if(await save())toast('Saved')}]],
- preview:[['refresh','Reload',()=>{if(lastUrl)$('#fr').src=lastUrl}]],terminal:[['image','Plots & images',()=>go('output')],['trash','Clear',async()=>{await post('clearlog');logLines=[];partial='';renderTerm(true)}]],
+ preview:[['refresh','Reload',()=>{if(lastUrl)goPath()}]],terminal:[['image','Plots & images',()=>go('output')],['trash','Clear',async()=>{await post('clearlog');logLines=[];partial='';renderTerm(true)}]],
  output:[['term','Terminal',()=>go('terminal')],['trash','Clear all',clearVisuals]],
  files:[['newfile','New file',newFile],['newfolder','New folder',newFolder],['refresh','Refresh',loadTree]]}[s]||[]}
-function renderBar(){$('#navbtn').innerHTML=ic(screen==='editor'?'menu':'back');
- $('#title').textContent=screen==='editor'?((cur?cur.split('/').pop():'PyForge')+(dirty?' ●':'')):TITLES[screen];
- const sub=$('#subtitle');sub.style.display=screen==='editor'?'':'none';sub.textContent=MODES[settings.mode]+' ▾';sub.className='tap';
+function renderBar(){const main=MAIN.includes(screen);$('#navbtn').innerHTML=ic(main?'menu':'back');
+ $('#title').textContent=main?((cur?cur.split('/').pop():'PyForge')+(dirty?' ●':'')):TITLES[screen];
+ const sub=$('#subtitle');sub.style.display=main?'':'none';sub.textContent=MODES[settings.mode]+' ▾';sub.className='tap';
  const a=$('#actions');a.innerHTML='';actionsFor(screen).forEach(([i,t,f])=>{const b=document.createElement('button');b.className='ib';b.title=t;b.innerHTML=ic(i);if(i==='image')b.dataset.badge=vis.length;b.onclick=f;b.onmousedown=e=>e.preventDefault();a.appendChild(b)});fabUpdate()}
-$('#navbtn').onclick=()=>screen==='editor'?drawer(true):go('editor');
-$('#titlebox').onclick=async()=>{if(screen!=='editor')return;const v=await choose('Run mode',Object.entries(MODES).map(([value,label])=>({label,value})));if(v)setSetting('mode',v)};
+$('#navbtn').onclick=()=>MAIN.includes(screen)?drawer(true):go(lastMain);
+$$('#maintabs button').forEach(b=>b.onclick=()=>go(b.dataset.t));
+$('#titlebox').onclick=async()=>{if(!MAIN.includes(screen))return;const v=await choose('Run mode',Object.entries(MODES).map(([value,label])=>({label,value})));if(v)setSetting('mode',v)};
 function drawer(on){$('#drawer').classList.toggle('on',on);$('#scrim').classList.toggle('on',on)}$('#scrim').onclick=()=>drawer(false);
 const DITEMS=[['newfile','New file',()=>{go('editor');newFile()}],['folder','Files',()=>go('files')],['folderopen','Open file…',()=>{go('files');pickFrom('file')}],['newfolder','Open folder…',()=>{go('files');pickFrom('folder')}],null,
  ['term','Terminal',()=>go('terminal')],['pip','Pip',()=>go('pip')],['image','Plots & images',()=>go('output')],null,['lock','Permissions',()=>go('perms')],['cloud','Export to GitHub',()=>go('export')],['gear','Settings',()=>go('settings')]];
 $('#dlist').innerHTML=DITEMS.map((d,i)=>d?`<button class="ditem" data-i="${i}">${ic(d[0])}<span>${d[1]}</span></button>`:'<hr>').join('');
 $$('.ditem').forEach(b=>b.onclick=()=>{drawer(false);DITEMS[b.dataset.i][2]()});
-function go(s){screen=s;document.body.dataset.s=s;$$('main>section').forEach(x=>x.classList.toggle('on',x.id==='s-'+s));drawer(false);renderBar();
+function go(s){screen=s;document.body.dataset.s=s;if(MAIN.includes(s))lastMain=s;if(s==='terminal')unreadTerm=false;
+ document.body.classList.toggle('main',MAIN.includes(s));$$('#maintabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===s));dots();$$('main>section').forEach(x=>x.classList.toggle('on',x.id==='s-'+s));drawer(false);renderBar();
  if(s==='files')loadTree();if(s==='output')refreshVisuals();if(s==='pip')pipRefresh();if(s==='perms')perms();if(s==='export')expRefresh();if(s==='settings')applySettings();
  if(s==='terminal'){renderTerm(true);setTimeout(()=>$('#tin').focus(),60)}if(s==='editor'){paint()}}
 
+function dots(){$('#dot-preview').classList.toggle('on',!!st.url);$('#dot-terminal').classList.toggle('on',unreadTerm&&screen!=='terminal')}
 /* ---------- run / stop ---------- */
 function fabUpdate(){const f=$('#fab'),stuck=st.stuck>0&&!st.running;f.hidden=!(screen==='editor'||((screen==='preview'||screen==='terminal')&&(st.running||stuck)));
  f.className=(stuck||st.running)?'stop':'run';f.innerHTML=ic(stuck?'refresh':st.running?'stop':'play')}
@@ -238,12 +247,14 @@ $('#fab').onclick=()=>{if(st.stuck>0&&!st.running)doRestart();else if(st.running
 async function doRun(){if(!cur){toast('Open or create a file first');return}if(!await save())return;const mode=settings.mode;
  $('#fr').hidden=true;$('#fr').src='about:blank';lastUrl=null;$('#ph').hidden=false;$('#ph').textContent='Starting…';
  await post('clearlog');logLines=[];partial='';autoOpened=false;
- try{await post('run',{name:cur,backend:mode});st.running=true;fabUpdate();go(mode==='flet'?'preview':'terminal')}catch(e){toast(e.message);logLines.push('[run] '+e.message);go('terminal')}}
+ try{await post('run',{name:cur,backend:mode});st.running=true;fabUpdate();go(mode==='flet'||mode==='web'?'preview':'terminal')}catch(e){toast(e.message);logLines.push('[run] '+e.message);go('terminal')}}
 async function doStop(){try{const r=await post('stop');$('#fr').hidden=true;$('#ph').hidden=false;st.running=false;st.stuck=r.stuck;
  $('#ph').textContent=r.stuck?r.stuck+' thread(s) would not stop. Tap ↻ to restart PyForge.':'Stopped.';fabUpdate()}catch(e){toast(e.message)}}
 async function doRestart(){$('#ph').hidden=false;$('#ph').textContent='Restarting PyForge…';try{await post('restart')}catch(e){toast(e.message)}}
 
 /* ---------- terminal ---------- */
+function goPath(){if(!lastUrl)return;let p=$('#prevpath').value.trim()||'/';try{$('#fr').src=new URL(p,lastUrl).href}catch(e){toast('Bad address')}}
+$('#prevgo').innerHTML=ic('enter');$('#prevgo').onclick=goPath;$('#prevpath').addEventListener('keydown',e=>{if(e.key==='Enter')goPath()});
 const strip=s=>s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g,'');
 function renderTerm(force){if(screen!=='terminal')return;const key=logPos+'|'+partial+'|'+logLines.length;if(!force&&key===renderKey)return;renderKey=key;
  const el=$('#term'),atEnd=force||el.scrollTop+el.clientHeight>=el.scrollHeight-40;el.textContent=strip(logLines.slice(-800).join('\n')+(logLines.length?'\n':'')+partial);if(atEnd)el.scrollTop=el.scrollHeight}
@@ -308,7 +319,7 @@ $('#vsave').onclick=async()=>{if(!viewing)return;try{let s=await post('visual/sa
 
 /* ---------- pip ---------- */
 let pipTab='install',instNames=new Set();
-const QUICK=[['numpy','Arrays and math'],['pandas','Data analysis'],['matplotlib','Plots'],['pillow','Images'],['opencv-python-headless','Computer vision'],['requests','HTTP client'],['httpx','Async HTTP client'],['beautifulsoup4','HTML parsing'],['pyyaml','YAML files'],['rich','Pretty console output'],['sympy','Symbolic math'],['scipy','Scientific computing'],['flet-map','Flet maps'],['flet-permission-handler','Flet permissions'],['flet-ads','Flet ads']];
+const QUICK=[['numpy','Arrays and math'],['pandas','Data analysis'],['matplotlib','Plots'],['pillow','Images'],['flask','Web apps (shown in Preview)'],['django','Web framework (shown in Preview)'],['opencv-python-headless','Computer vision'],['requests','HTTP client'],['httpx','Async HTTP client'],['beautifulsoup4','HTML parsing'],['pyyaml','YAML files'],['rich','Pretty console output'],['sympy','Symbolic math'],['scipy','Scientific computing'],['flet-map','Flet maps'],['flet-permission-handler','Flet permissions'],['flet-ads','Flet ads']];
 $$('.pipbar button').forEach(b=>b.onclick=()=>{pipTab=b.dataset.pt;pipRefresh()});
 async function pipRefresh(){$$('.pipbar button').forEach(b=>b.classList.toggle('on',b.dataset.pt===pipTab));$('#pip-install').hidden=pipTab!=='install';$('#pip-installed').hidden=pipTab!=='installed';
  try{const d=await api('packages');instNames=new Set(d.installed.map(p=>p.name.toLowerCase().replace(/[-_.]+/g,'-')));
@@ -343,11 +354,12 @@ $('#exp-go').onclick=async()=>{const b=$('#exp-go'),m=$('#exp-msg');b.disabled=t
  catch(e){m.textContent='Failed: '+e.message}finally{b.disabled=false}};
 
 /* ---------- polling ---------- */
-async function poll(once){try{const l=await api('log?since='+logPos);logPos=l.next;partial=l.partial||'';if(l.lines.length){logLines.push(...l.lines);if(logLines.length>1500)logLines=logLines.slice(-1200)}
+async function poll(once){try{const l=await api('log?since='+logPos);logPos=l.next;partial=l.partial||'';if(l.lines.length){if(screen!=='terminal')unreadTerm=true;logLines.push(...l.lines);if(logLines.length>1500)logLines=logLines.slice(-1200)}
  const s=await api('state');st=s;if(s.running&&!wasRunning)autoOpened=false;wasRunning=s.running;
- if(s.visuals!==visVer){await refreshVisuals();if(vis.length&&!autoOpened&&screen==='terminal'){autoOpened=true;go('output')}}if(s.url&&s.url!==lastUrl){lastUrl=s.url;$('#fr').src=s.url;$('#fr').hidden=false;$('#ph').hidden=true}
+ if(s.visuals!==visVer){await refreshVisuals();if(vis.length&&!autoOpened&&screen==='terminal'){autoOpened=true;go('output')}}if(s.url&&s.url!==lastUrl){lastUrl=s.url;$('#prevpath').value='/';$('#fr').src=s.url;$('#fr').hidden=false;$('#ph').hidden=true}
+ $('#prevbar').hidden=!(s.backend==='web'&&s.url)
  if(!s.running&&s.error&&$('#ph').textContent==='Starting…')$('#ph').textContent='Failed: '+s.error;
- if(screen==='terminal'){termUI();renderTerm()}if(screen==='pip')pipOut();fabUpdate()}catch(e){}
+ if(screen==='terminal'){termUI();renderTerm()}if(screen==='pip')pipOut();dots();fabUpdate()}catch(e){}
  if(!once)setTimeout(poll,(screen==='terminal'||st.running)?400:1000)}
 setInterval(()=>{if(screen==='pip')pipRefresh();if(screen==='perms')perms()},4000);
 (async()=>{try{settings=await api('settings')}catch(e){}applySettings();renderBar();await showProject();poll()})();

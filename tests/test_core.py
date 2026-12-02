@@ -732,5 +732,218 @@ class Visuals(unittest.TestCase):
         finally:
             httpd.shutdown()
 
+
+class WebPreview(unittest.TestCase):
+    def setUp(self):
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        self.log = logbuf.LogBuffer()
+        self._streams = (sys.stdout, sys.stderr)
+        self.log.install()
+        self.r = runner_mod.Runner(self.log)
+
+    def tearDown(self):
+        self.r.stop()
+        sys.stdout, sys.stderr = self._streams
+
+    def wait(self, cond, secs=15):
+        end = time.time() + secs
+        while time.time() < end and not cond():
+            time.sleep(0.05)
+        self.assertTrue(cond(), self.log.read()[1][-8:])
+
+    def get(self, path="", data=None):
+        url = self.r.state["url"] + path.lstrip("/")
+        return urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=10)
+
+    def test_flask_app_run_is_served_and_stop_closes_the_port(self):
+        (paths.workspace() / "app.py").write_text(
+            "from flask import Flask, request, render_template_string\n"
+            "app = Flask(__name__)\n"
+            "@app.route('/')\n"
+            "def index():\n"
+            "    return render_template_string('<h1>Hi {{ n }}</h1>', n=1 + 1)\n"
+            "@app.post('/echo')\n"
+            "def echo():\n"
+            "    return {'got': request.form['x']}\n"
+            "if __name__ == '__main__':\n"
+            "    app.run(host='0.0.0.0', port=5000, debug=True)\n")
+        self.r.run("app.py", "web")
+        self.wait(lambda: self.r.state.get("url"))
+        self.assertIn(b"<h1>Hi 2</h1>", self.get("/").read())
+        self.assertEqual(json.loads(self.get("/echo", data=b"x=42").read()), {"got": "42"})
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.get("/nope")
+        self.assertEqual(cm.exception.code, 404)
+        self.assertIn("serving at http://127.0.0.1:", "\n".join(self.log.read()[1]))
+        self.assertIn("GET / HTTP/1.1", "\n".join(self.log.read()[1]))  # request log in the terminal
+        url = self.r.state["url"]
+        self.assertEqual(self.r.stop(), 0)
+        self.assertFalse(self.r.state["running"])
+        with self.assertRaises(OSError):
+            urllib.request.urlopen(url, timeout=2)
+
+    def test_app_defined_but_not_run_is_discovered(self):
+        (paths.workspace() / "quiet.py").write_text(
+            "from flask import Flask\napp = Flask(__name__)\n@app.route('/')\ndef i():\n    return 'discovered'\n")
+        self.r.run("quiet.py", "web")
+        self.wait(lambda: self.r.state.get("url"))
+        self.assertEqual(self.get("/").read(), b"discovered")
+
+    def test_plain_wsgi_function_and_nothing_to_serve(self):
+        (paths.workspace() / "w.py").write_text(
+            "def application(environ, start_response):\n"
+            "    start_response('200 OK', [('Content-Type', 'text/plain'), ('X-Frame-Options', 'DENY')])\n"
+            "    return [b'plain wsgi']\n")
+        self.r.run("w.py", "web")
+        self.wait(lambda: self.r.state.get("url"))
+        resp = self.get("/")
+        self.assertEqual(resp.read(), b"plain wsgi")
+        self.assertIsNone(resp.headers.get("X-Frame-Options"))  # would blank the Preview iframe
+        self.r.stop()
+        (paths.workspace() / "none.py").write_text("x = 1\n")
+        self.r.run("none.py", "web")
+        self.wait(lambda: not self.r.state["running"])
+        self.assertIn("No web app found", "\n".join(self.log.read()[1]))
+        self.assertTrue(self.r.state["error"])
+
+    def test_django_runserver_is_served_other_commands_are_not(self):
+        calls = []
+        mods = {}
+        for name in ("django", "django.core", "django.core.management", "django.core.wsgi", "django.conf"):
+            mods[name] = types.ModuleType(name)
+        mods["django.core.management"].execute_from_command_line = lambda argv=None: calls.append(list(argv or []))
+
+        def wsgi_app(environ, start_response):
+            start_response("200 OK", [("Content-Type", "text/plain"), ("X-Frame-Options", "DENY")])
+            return [b"django says hi"]
+
+        mods["django.core.wsgi"].get_wsgi_application = lambda: wsgi_app
+        mods["django.conf"].settings = types.SimpleNamespace(DEBUG=False, INSTALLED_APPS=[])
+        saved = {n: sys.modules.get(n) for n in mods}
+        sys.modules.update(mods)
+        try:
+            (paths.workspace() / "manage.py").write_text(
+                "import sys\nfrom django.core.management import execute_from_command_line\n"
+                "execute_from_command_line(sys.argv)\n")
+            self.r.run_path(paths.resolve("manage.py"), "web", ["manage.py"])
+            self.wait(lambda: self.r.state.get("url"))
+            resp = self.get("/")
+            self.assertEqual(resp.read(), b"django says hi")
+            self.assertIsNone(resp.headers.get("X-Frame-Options"))
+            self.assertEqual(calls, [])
+            self.r.stop()
+            self.r.run_path(paths.resolve("manage.py"), "web", ["manage.py", "migrate"])  # not a server command
+            self.wait(lambda: calls == [["manage.py", "migrate"]])
+        finally:
+            for n, m in saved.items():
+                if m is None:
+                    sys.modules.pop(n, None)
+                else:
+                    sys.modules[n] = m
+
+    def test_web_mode_is_a_valid_setting(self):
+        self.assertEqual(paths.update_settings({"mode": "web"})["mode"], "web")
+
+
+class StopCleanup(unittest.TestCase):
+    """Stop must not cry "restart PyForge" for threads that are merely parked, and must wake the ones it can."""
+
+    def setUp(self):
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        self.log = logbuf.LogBuffer()
+        self._streams = (sys.stdout, sys.stderr)
+        self.log.install()
+        self.r = runner_mod.Runner(self.log)
+        self.probe = types.ModuleType("pf_probe")
+        self.probe.event, self.probe.done = __import__("threading").Event(), []
+        sys.modules["pf_probe"] = self.probe
+
+    def tearDown(self):
+        self.r.stop()
+        sys.stdout, sys.stderr = self._streams
+        sys.modules.pop("pf_probe", None)
+
+    def run_script(self, body):
+        (paths.workspace() / "s.py").write_text(body)
+        self.r.run("s.py", "console")
+        time.sleep(0.6)
+
+    def text(self):
+        return "\n".join(self.log.read()[1])
+
+    def test_idle_pool_workers_are_shut_down_quietly(self):
+        self.run_script("import time\nfrom concurrent.futures import ThreadPoolExecutor\n"
+                        "pool = ThreadPoolExecutor(3)\n[pool.submit(time.sleep, 0.01) for _ in range(3)]\n"
+                        "while True: time.sleep(0.05)\n")
+        self.assertEqual(self.r.stop(), 0)
+        self.assertFalse([t for t in __import__("threading").enumerate() if t.name.startswith("ThreadPoolExecutor")])
+        self.assertNotIn("Exception in worker", self.text())
+        self.assertIn("thread pool(s) shut down", self.text())
+
+    def test_background_event_loop_thread_is_stopped(self):
+        self.run_script("import asyncio, threading, time\nloop = asyncio.new_event_loop()\n"
+                        "threading.Thread(target=loop.run_forever, name='bgloop', daemon=True).start()\n"
+                        "while True: time.sleep(0.05)\n")
+        self.assertEqual(self.r.stop(), 0)
+        self.assertFalse([t for t in __import__("threading").enumerate() if t.name == "bgloop"])
+
+    def test_parked_thread_is_harmless_and_is_not_killed_later(self):
+        self.run_script("import threading, time, pf_probe\n"
+                        "def worker():\n    pf_probe.event.wait()\n    pf_probe.done.append('still alive and well')\n"
+                        "threading.Thread(target=worker, name='parkedworker', daemon=True).start()\n"
+                        "while True: time.sleep(0.05)\n")
+        self.assertEqual(self.r.stop(), 0)  # no restart prompt
+        self.assertIn("idle thread(s) left waiting", self.text())
+        self.probe.event.set()  # later something wakes it: it must not die from a stale SystemExit
+        end = time.time() + 3
+        while time.time() < end and not self.probe.done:
+            time.sleep(0.05)
+        self.assertEqual(self.probe.done, ["still alive and well"])
+
+    def test_timed_wait_server_loop_is_still_killed(self):
+        self.run_script("import threading, time\nfrom http.server import HTTPServer, BaseHTTPRequestHandler\n"
+                        "srv = HTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler)\n"
+                        "threading.Thread(target=srv.serve_forever, name='httpd', daemon=True).start()\n"
+                        "while True: time.sleep(0.05)\n")
+        self.assertEqual(self.r.stop(), 0)
+        self.assertFalse([t for t in __import__("threading").enumerate() if t.name == "httpd"])  # died, not "parked"
+
+    def test_busy_native_thread_is_reported_with_its_location_and_dies_when_it_wakes(self):
+        self.run_script("import threading, time, pf_probe\n"
+                        "def busy_worker():\n    time.sleep(5.0)\n    pf_probe.done.append('should never run')\n"
+                        "threading.Thread(target=busy_worker, name='busy', daemon=True).start()\n"
+                        "while True: time.sleep(0.05)\n")
+        self.assertEqual(self.r.stop(), 1)
+        self.assertEqual(self.r.state["stuck"], 1)
+        self.assertRegex(self.text(), r"busy: s\.py:\d+ busy_worker")
+        time.sleep(3.0)  # sleep ends -> pending SystemExit fires -> the work after it never happens
+        self.assertEqual(self.probe.done, [])
+
+    def test_thread_blocked_in_accept_holds_a_port_so_it_counts_as_stuck(self):
+        self.run_script("import socket, threading, time, pf_probe\n"
+                        "srv = socket.socket(); srv.bind(('127.0.0.1', 0)); srv.listen()\n"
+                        "pf_probe.port = srv.getsockname()[1]\n"
+                        "threading.Thread(target=srv.accept, name='acceptor', daemon=True).start()\n"
+                        "while True: time.sleep(0.05)\n")
+        self.assertEqual(self.r.stop(), 1)
+        self.assertIn("accept", self.text())
+        __import__("socket").create_connection(("127.0.0.1", self.probe.port), timeout=3).close()  # wake it so it can exit
+
+    def test_asyncio_script_blocked_in_a_loop_stops_without_a_fake_failure(self):
+        self.run_script("import asyncio\nasyncio.run(asyncio.sleep(60))\n")
+        t0 = time.time()
+        self.assertEqual(self.r.stop(), 0)
+        self.assertLess(time.time() - t0, 4)
+        self.assertIsNone(self.r.state["error"])
+        self.assertNotIn("Traceback", self.text())
+
+    def test_uvicorn_style_server_gets_should_exit_and_force_exit(self):
+        srv = types.SimpleNamespace(should_exit=False, force_exit=False)
+        self.r._server = srv
+        self.r.stop()
+        self.assertTrue(srv.should_exit and srv.force_exit)
+
 if __name__ == "__main__":
     unittest.main()

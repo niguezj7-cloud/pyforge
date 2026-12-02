@@ -4,8 +4,6 @@ Android has no desktop windows, so these calls are redirected into a small image
 *Plots & images* screen displays. Hooks are installed once; modules that are already imported are
 patched immediately, the rest right after they are first imported.
 """
-import importlib.abc
-import importlib.util
 import io
 import itertools
 import os
@@ -13,15 +11,13 @@ import sys
 import threading
 import time
 
-from . import paths
+from . import hooks, paths
 
 MAX_ITEMS = 40
 _lock = threading.Lock()
 _items = []
 _ids = itertools.count(1)
 _version = 0
-_installed = False
-_busy = set()
 
 
 # ------------------------------------------------------------------ the store
@@ -196,55 +192,14 @@ def patch_pil(image_mod):
     cls.show = show
 
 
-_PATCHERS = {"matplotlib.pyplot": patch_pyplot, "cv2": patch_cv2, "PIL.Image": patch_pil}
-
-
-class _PatchingLoader(importlib.abc.Loader):
-    def __init__(self, inner, patch):
-        self.inner, self.patch = inner, patch
-
-    def create_module(self, spec):
-        return self.inner.create_module(spec)
-
-    def exec_module(self, module):
-        self.inner.exec_module(module)
-        try:
-            self.patch(sys.modules.get(module.__name__, module))
-        except Exception:
-            pass  # a broken hook must never break the user's import
-
-
-class _Finder(importlib.abc.MetaPathFinder):
-    def find_spec(self, name, path=None, target=None):
-        if name not in _PATCHERS or name in _busy:
-            return None
-        _busy.add(name)
-        try:
-            spec = importlib.util.find_spec(name)
-        except (ImportError, ValueError):
-            return None
-        finally:
-            _busy.discard(name)
-        if spec is None or spec.loader is None or not hasattr(spec.loader, "exec_module"):
-            return None
-        spec.loader = _PatchingLoader(spec.loader, _PATCHERS[name])
-        return spec
+for _name, _fn in (("matplotlib.pyplot", patch_pyplot), ("cv2", patch_cv2), ("PIL.Image", patch_pil)):
+    hooks.register(_name, _fn)
 
 
 def install():
     """Idempotent. Call before running a script."""
-    global _installed
-    if not _installed:
-        _installed = True
-        os.environ.setdefault("MPLBACKEND", "Agg")  # no GUI toolkit on Android
-        sys.meta_path.insert(0, _Finder())
-    for name, patch in _PATCHERS.items():
-        mod = sys.modules.get(name)
-        if mod is not None:
-            try:
-                patch(mod)
-            except Exception:
-                pass
+    os.environ.setdefault("MPLBACKEND", "Agg")  # no GUI toolkit on Android
+    hooks.install()
     mpl = sys.modules.get("matplotlib")
     if mpl is not None:
         try:

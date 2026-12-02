@@ -7,8 +7,8 @@ bundle = "dev.pyforge"
 version = "0.1.0"
 url = "https://example.com/pyforge"
 license.file = "LICENSE"
-author = "Diab Amos"
-author_email = "realcoder@gmail.com"
+author = "Your Name"
+author_email = "you@example.com"
 
 [tool.briefcase.app.pyforge]
 formal_name = "PyForge"

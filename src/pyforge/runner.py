@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import consoleio, paths, procs, visuals
+from . import consoleio, paths, procs, visuals, webhooks
 
 
 def _free_port():
@@ -19,7 +19,7 @@ def _free_port():
 
 
 class Runner:
-    BACKENDS = ("console", "flet", "toga")
+    BACKENDS = ("console", "flet", "toga", "web")
 
     def __init__(self, log, host=None):
         self.log = log
@@ -28,6 +28,9 @@ class Runner:
                       "stuck": 0, "waiting": False}
         self._stdin = None
         self._argv = None
+        self._wsgi = None
+        self._web_served = False
+        self._stopping = False
         self._active = False  # a script has been started since the last Stop
         self._threads_before = procs.thread_idents()
         self._procs_before = procs.descendants()
@@ -59,6 +62,7 @@ class Runner:
             if path.name == "_snippet.py" and path.parent == paths.cache_dir().resolve():
                 name = "python -c"
             self._active = True
+            self._stopping = False
             self.state.update(running=True, backend=backend, script=name, url=None, error=None, stuck=0,
                               waiting=False)
             self._argv = list(argv) if argv else [str(path)]
@@ -70,7 +74,7 @@ class Runner:
             self._prepare_paths(path)
             self._purge_user_modules()
             self.log.info(f"--- running {name} [{backend}] ---")
-            target = {"flet": self._run_flet, "toga": self._run_toga, "console": self._run_console}[backend]
+            target = {"flet": self._run_flet, "toga": self._run_toga, "console": self._run_console, "web": self._run_web}[backend]
             self._thread = threading.Thread(target=target, args=(path,), daemon=True, name="pyforge-run")
             self._thread.start()
 
@@ -87,34 +91,54 @@ class Runner:
         Returns the number of threads that would not die (0 = clean stop).
         """
         was_running = self.state["running"]
+        self._stopping = True  # run threads that die because of Stop must not report a failure
         with self._lock:
             srv, th = self._server, self._thread
             self._server = None
-        # 1. polite: let uvicorn / the script thread finish on their own
+        # 1. polite: let uvicorn / the WSGI server / the script thread finish on their own
         if srv is not None:
             srv.should_exit = True
+            srv.force_exit = True  # don't wait for open websockets (the Preview iframe) to say goodbye
+        wsgi = self._wsgi
+        if wsgi is not None:  # Flask / Django: shutdown() blocks until the serve loop notices
+            t = threading.Thread(target=wsgi.shutdown, daemon=True, name="pyforge-term")
+            t.start()
+            t.join(3)
         if th is not None and th.is_alive() and th is not threading.current_thread():
-            th.join(timeout=3)
-        killed, hit, stuck = [], [], []
+            th.join(timeout=1.0)
+        killed, hit, parked, stuck, pools, loops = [], [], [], [], 0, 0
         if self._active:  # never touch threads/processes unless a script started since the last Stop
             self._active = False
+            before = self._threads_before
             # 2. firm: kill subprocesses (subprocess, multiprocessing, os.system, ...)
             killed = procs.kill_new_processes(self._procs_before)
-            # 3. firmer: raise SystemExit inside every thread the script left behind
-            hit = procs.interrupt_new_threads(self._threads_before)
-            stuck = procs.join_all(hit, timeout=2)
+            # 3. wake what Python can't interrupt: idle pool workers, background event loops
+            workers = procs.release_pools(before)
+            pools = len(workers)
+            loops = procs.stop_loops(before)
+            procs.join_all(workers, 0.5)
+            if loops and th is not None and th is not threading.current_thread() and th.is_alive():
+                th.join(timeout=0.5)  # let a stopped event loop wind down
+            # 4. firmer: raise SystemExit inside every thread still running the script's code
+            hit = procs.interrupt_new_threads(before)
+            # 5. whatever outlived that: idle ("parked") threads are harmless, busy ones are the real problem
+            parked, stuck = procs.partition(procs.settle(hit))
         if self.state["backend"] == "toga" and self.host:
             self.host.call_ui(self.host.show_ide)
-        if was_running or killed or hit:
+        if was_running or killed or hit or pools:
             msg = "--- stopped"
-            if killed:
-                msg += f"; killed {len(killed)} process(es)"
-            if hit:
-                msg += f"; interrupted {len(hit)} thread(s)"
+            for n, what in ((len(killed), "process(es) killed"), (pools, "thread pool(s) shut down"),
+                            (loops, "event loop(s) stopped")):
+                if n:
+                    msg += f"; {n} {what}"
             self.log.info(msg + " ---")
+        if parked:
+            self.log.info(f"({len(parked)} idle thread(s) left waiting; they use no CPU and need no restart)")
         if stuck:
-            self.log.info(f"{len(stuck)} thread(s) did not stop (blocked in native code). "
-                          "Tap the restart button to close PyForge completely.")
+            self.log.info(f"{len(stuck)} thread(s) did not stop (still running native code):")
+            for t in stuck:
+                self.log.info("  " + procs.describe(t))
+            self.log.info("Tap the restart button to close PyForge completely.")
         self.state.update(running=False, url=None, stuck=len(stuck), waiting=False)
         return len(stuck)
 
@@ -150,6 +174,8 @@ class Runner:
         return g
 
     def _fail(self, msg=None):
+        if self._stopping:
+            return
         if msg:
             self.log.info(msg)
         else:
@@ -257,6 +283,46 @@ class Runner:
         raise RuntimeError("This Flet version has no ASGI entry point PyForge knows about. "
                            "Install a different version from the Pip screen or update runner._flet_asgi().")
 
+    # ---------------------------------------------------------------- web
+    def _serve_wsgi(self, app):
+        """Serve a WSGI app (Flask, Django, ...) on a free port and point the Preview at it."""
+        httpd = webhooks.make_server(app, _free_port())
+        self._wsgi, self._web_served = httpd, True
+        url = f"http://127.0.0.1:{httpd.server_port}/"
+        self.state.update(url=url)
+        self.log.info(f"--- serving at {url} ---")
+        try:
+            httpd.serve_forever(poll_interval=0.2)
+        finally:
+            httpd.server_close()
+            self._wsgi = None
+
+    def _run_web(self, path):
+        self._web_served = False
+        old_argv, sys.argv = sys.argv, self._argv
+        webhooks.set_server(self._serve_wsgi)
+        try:
+            try:
+                g = self._exec(path)
+            except SystemExit:
+                g = None
+            except BaseException:
+                return self._fail()
+            if not self._web_served and g is not None:
+                app = webhooks.discover(g)
+                if app is None:
+                    return self._fail("No web app found. Define app = Flask(__name__) and call app.run(), "
+                                      "or run Django's manage.py.")
+                self._serve_wsgi(app)
+        except SystemExit:  # injected by Stop while serving
+            pass
+        except BaseException:
+            self._fail()
+        finally:
+            webhooks.set_server(None)
+            sys.argv = old_argv
+            self.state.update(running=False, url=None)
+
     # ------------------------------------------------------------ console
     def _run_console(self, path):
         stdin = consoleio.ConsoleInput(self.log, self.state)
@@ -270,7 +336,8 @@ class Runner:
                 pass
             except BaseException:
                 return self._fail()
-            self.log.info("--- finished ---")
+            if not self._stopping:
+                self.log.info("--- finished ---")
         finally:
             stdin.closed = True
             sys.stdin, sys.argv = old_in, old_argv
