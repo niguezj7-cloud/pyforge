@@ -1066,10 +1066,10 @@ class KivySide(unittest.TestCase):
             time.sleep(0.02)
         out = "\n".join(log.read()[1])
         self.assertFalse(r.state["running"])
-        self.assertIn("cannot run inside PyForge", out)
+        self.assertIn("no Kivy runtime", out)
         self.assertIn("[ok]    App class: DemoApp", out)
         self.assertIn("0 error(s), 0 warning(s)", out)
-        self.assertIn("Export to GitHub", out)
+        self.assertNotIn("GitHub", out)  # the export path is on hold; Run is about the preview
         self.assertEqual(paths.update_settings({"mode": "kivy"})["mode"], "kivy")
 
     def test_kivy_templates_pass_their_own_check(self):

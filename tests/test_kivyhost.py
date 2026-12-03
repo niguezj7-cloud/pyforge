@@ -1,5 +1,5 @@
 """Desktop tests for the second-Activity spike (src/pyforge/kivyhost.py): the Android side is faked."""
-import os, re, sys, tempfile, tomllib, unittest
+import os, re, sys, tempfile, time, tomllib, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,10 +54,10 @@ class FakeActivity:
             self.on_start(intent)
 
 
-def reporting(files_dir, pid, process="dev.pyforge.pyforge:kivy"):
+def reporting(files_dir, pid, process="dev.pyforge.pyforge:kivy", host="kivy"):
     def write(intent):
         (Path(files_dir) / kivyhost.STATUS_FILE).write_text(
-            f"process={process}\npid={pid}\nscript={intent.extras[kivyhost.EXTRA_SCRIPT]}\n")
+            f"host={host}\nprocess={process}\npid={pid}\nscript={intent.extras[kivyhost.EXTRA_SCRIPT]}\nstate=open\n")
     return write
 
 
@@ -70,6 +70,7 @@ class Launch(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         FakeIntent.made.clear()
+        kivyhost._last_files_dir = None
 
     def launch(self, act, **kw):
         return kivyhost.launch("/p/main.py", "/p", get_activity=lambda: act, jclass=fake_jclass,
@@ -83,6 +84,21 @@ class Launch(unittest.TestCase):
         intent = FakeIntent.made[0]
         self.assertEqual(intent.component, ("dev.pyforge.pyforge", kivyhost.ACTIVITY_CLASS))
         self.assertEqual(intent.extras, {kivyhost.EXTRA_SCRIPT: "/p/main.py", kivyhost.EXTRA_PROJECT: "/p"})
+
+    def test_host_kind_is_reported(self):
+        for host in ("kivy", "spike"):
+            act = FakeActivity(self.dir, reporting(self.dir, os.getpid() + 1, host=host))
+            res = kivyhost.launch_result("/p/m.py", "/p", get_activity=lambda: act, jclass=fake_jclass,
+                                         sleep=lambda s: None)
+            self.assertEqual(res.host, host)
+
+    def test_site_dir_is_passed_only_when_given(self):
+        act = FakeActivity(self.dir, reporting(self.dir, os.getpid() + 1))
+        kivyhost.launch_result("/p/m.py", "/p", site="/s/site-packages", get_activity=lambda: act,
+                               jclass=fake_jclass, sleep=lambda s: None)
+        self.assertEqual(FakeIntent.made[-1].extras[kivyhost.EXTRA_SITE], "/s/site-packages")
+        kivyhost.launch_result("/p/m.py", "/p", get_activity=lambda: act, jclass=fake_jclass, sleep=lambda s: None)
+        self.assertNotIn(kivyhost.EXTRA_SITE, FakeIntent.made[-1].extras)
 
     def test_same_process_is_flagged(self):
         act = FakeActivity(self.dir, reporting(self.dir, os.getpid()))
@@ -126,6 +142,9 @@ class FakeManager:
 
 
 class Stop(unittest.TestCase):
+    def setUp(self):
+        kivyhost._last_files_dir = None  # never SIGKILL a pid left over from another test
+
     def run_stop(self, procs):
         killed = []
 
@@ -235,20 +254,64 @@ class FollowLog(unittest.TestCase):
         self.assertEqual(got, [])
 
 
+def dead_pid():
+    import subprocess
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
 class IsRunning(unittest.TestCase):
-    def check(self, procs):
-        class Act:
-            def getSystemService(self, name):
-                return FakeManager(procs)
-        return kivyhost.is_running(get_activity=lambda: Act(), jclass=lambda n: object, cast=lambda c, o: o)
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        kivyhost._last_files_dir = None
 
-    def test_true_only_with_a_kivy_process(self):
-        self.assertTrue(self.check([FakeInfo("dev.pyforge.pyforge", 1), FakeInfo("dev.pyforge.pyforge:kivy", 2)]))
-        self.assertFalse(self.check([FakeInfo("dev.pyforge.pyforge", 1)]))
-        self.assertFalse(self.check(None))
+    def write(self, **fields):
+        (self.dir / kivyhost.STATUS_FILE).write_text("".join(f"{k}={v}\n" for k, v in fields.items()))
 
-    def test_false_without_android(self):
+    def test_open_activity_with_a_live_process(self):
+        self.write(pid=os.getpid(), state="open")
+        self.assertTrue(kivyhost.is_running(self.dir))
+
+    def test_closed_state_means_not_running_even_if_the_process_lingers(self):
+        self.write(pid=os.getpid(), state="closed")
+        self.assertFalse(kivyhost.is_running(self.dir))
+
+    def test_dead_process_or_no_status_means_not_running(self):
+        self.write(pid=dead_pid(), state="open")
+        self.assertFalse(kivyhost.is_running(self.dir))
+        self.assertFalse(kivyhost.is_running(Path(tempfile.mkdtemp())))
+        self.write(pid="garbage")
+        self.assertFalse(kivyhost.is_running(self.dir))
+
+    def test_defaults_to_the_last_launch_dir_and_is_false_without_one(self):
         self.assertFalse(kivyhost.is_running())
+        self.write(pid=os.getpid(), state="open")
+        kivyhost._last_files_dir = self.dir
+        self.assertTrue(kivyhost.is_running())
+        kivyhost._last_files_dir = None
+
+
+class StopByPid(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        kivyhost._last_files_dir = None
+
+    def test_kills_the_recorded_process_when_the_process_list_has_nothing(self):
+        import subprocess
+        child = subprocess.Popen(["sleep", "30"])
+        try:
+            (self.dir / kivyhost.STATUS_FILE).write_text(f"pid={child.pid}\nstate=open\n")
+            self.assertEqual(kivyhost.stop(files_dir=self.dir), 1)
+            self.assertIsNotNone(child.wait(timeout=5))
+        finally:
+            child.kill()
+
+    def test_never_kills_itself_or_a_closed_activity(self):
+        (self.dir / kivyhost.STATUS_FILE).write_text(f"pid={os.getpid()}\nstate=open\n")
+        self.assertEqual(kivyhost.stop(files_dir=self.dir), 0)
+        (self.dir / kivyhost.STATUS_FILE).write_text("pid=1\nstate=closed\n")
+        self.assertEqual(kivyhost.stop(files_dir=self.dir), 0)
 
 
 class LaunchResult(unittest.TestCase):
@@ -256,11 +319,58 @@ class LaunchResult(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         (d / kivyhost.LOG_FILE).write_text("old run\n")
         act = FakeActivity(d, reporting(d, os.getpid() + 1))
-        ok, lines, files = kivyhost.launch_result("/p/m.py", "/p", get_activity=lambda: act,
-                                                   jclass=fake_jclass, sleep=lambda s: None)
-        self.assertTrue(ok)
-        self.assertEqual(files, d)
+        res = kivyhost.launch_result("/p/m.py", "/p", get_activity=lambda: act,
+                                     jclass=fake_jclass, sleep=lambda s: None)
+        self.assertTrue(res.started)
+        self.assertEqual(res.files_dir, d)
         self.assertFalse((d / kivyhost.LOG_FILE).exists())
         silent = FakeActivity(d)
         self.assertFalse(kivyhost.launch_result("m", "/p", get_activity=lambda: silent, jclass=fake_jclass,
-                                                wait=0.2, sleep=lambda s: None)[0])
+                                                wait=0.2, sleep=lambda s: None).started)
+
+
+class RunnerKivyMode(unittest.TestCase):
+    """Run in Kivy mode with the Android side replaced: what shows up in the Terminal."""
+    GOOD = "from kivy.app import App\n\n\nclass DemoApp(App):\n    pass\n\n\nDemoApp().run()\n"
+
+    def run_mode(self, launched, is_running):
+        from pyforge import paths
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        (paths.workspace() / "main.py").write_text(self.GOOD)
+        saved = kivyhost.launch_result, kivyhost.is_running, kivyhost.stop
+        kivyhost.launch_result = lambda *a, **k: launched
+        kivyhost.is_running = is_running
+        kivyhost.stop = lambda **k: 0
+        try:
+            log = logbuf.LogBuffer()
+            r = runner_mod.Runner(log)
+            r.run("main.py", "kivy")
+            end = time.time() + 5
+            while time.time() < end and r.state["running"]:
+                time.sleep(0.02)
+            self.assertFalse(r.state["running"])
+            return "\n".join(log.read()[1])
+        finally:
+            kivyhost.launch_result, kivyhost.is_running, kivyhost.stop = saved
+
+    def test_real_host_streams_output_until_it_closes(self):
+        d = Path(tempfile.mkdtemp())
+        (d / kivyhost.LOG_FILE).write_text("hello from kivy\nsecond line\n")
+        polls = iter([True, True, False])
+        out = self.run_mode(kivyhost.Launched(True, ["second Activity: running in process 'x:kivy' (pid 5)"], d, "kivy"),
+                            lambda files_dir=None: next(polls, False))
+        self.assertIn("Checking the Kivy project:", out)
+        self.assertIn("[ok]    App class: DemoApp", out)
+        self.assertIn("hello from kivy", out)
+        self.assertIn("second line", out)
+        self.assertIn("--- Kivy closed ---", out)
+        self.assertNotIn("GitHub", out)
+        self.assertNotIn("no Kivy runtime", out)
+
+    def test_spike_build_points_at_the_github_build(self):
+        out = self.run_mode(kivyhost.Launched(True, ["second Activity: running"], Path(tempfile.mkdtemp()), "spike"),
+                            lambda files_dir=None: False)
+        self.assertIn("no Kivy runtime", out)
+        self.assertNotIn("GitHub", out)
+        self.assertNotIn("--- Kivy closed ---", out)

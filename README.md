@@ -33,31 +33,20 @@ Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Termin
 - **Pip**: INSTALL (type names, or tap a Quick install entry) and INSTALLED (uninstall with the bin icon), with live output.
 - **Files**: project tree (folders collapse; ⋮ on a row → Run / Rename / Delete), new file / new folder, project switcher,
   and *Open file… / Open folder…* with the *copy to workspace* / *run in place* choice.
-- **Kivy**: Kivy apps run on Android through python-for-android (SDL2), a different runtime from the one PyForge itself uses, so
-  they cannot be launched inside PyForge. The Kivy side is: three starter templates (New file), `.kv` syntax highlighting,
-  **Kivy run mode** (Run checks the project instead of running it: Python syntax, an `App` class and `.run()` call,
-  `.kv` auto-load naming (`FooBarApp` -> `foobar.kv`) or `Builder.load_file`, `.kv` indentation, and imports python-for-android
-  can't provide such as tkinter/Qt, or heavy ones such as pandas/cv2), and **Export -> Kivy app**: a GitHub repo with your
-  files at the root, a generated `buildozer.spec` (requirements detected from imports plus the transitive packages
-  python-for-android needs for requests/beautifulsoup4, permissions, orientation, every file extension you actually use,
-  `icon.png` / `presplash.png`), a `main.py` wrapper when your entry file has another name, and a GitHub Actions workflow
-  (`buildozer android debug`, cached). Errors from the check (e.g. a syntax error) stop the export; warnings don't.
-  The first Buildozer build takes 20-40 minutes. Generated without a test build.
-  **Second-process Activity (spike).** Kivy run mode also starts `dev.pyforge.kivyhost.KivyActivity`, declared with
-  `android:process=":kivy"`, and the Terminal reports which process it ended up in (a different pid means it works).
-  It runs no Python or Kivy yet. Its Java source is in `android_extra/java/`; Briefcase has no hook for extra Java, so
-  `.github/workflows/build.yml` copies it into the generated Gradle project between `briefcase create` and `briefcase build`,
-  then checks the class is in the APK. Stop kills the `:kivy` process.
-
-  **Kivy runtime in the second process (experimental).** The *Build APK with Kivy* workflow (run by hand) builds
-  `android_extra/kivy_host_app` with kivyforge (Python 3.14, Kivy 2.3.1, SDL2) and grafts its Java sources, native
-  libraries and `_python_bundle` assets into the generated Gradle project. The real `KivyActivity` then replaces the
-  spike: it extends kivyforge's `PythonActivity`, passes the script path in `PYFORGE_SCRIPT`, and
-  `pyforge_kivy_entry.py` runs it as `__main__`, mirroring stdout/stderr to a log file that Run tails into the
-  Terminal until the process ends (Stop kills it). The first launch unpacks the Python bundle and is slow.
-  Limits for now: the Kivy process has its own Python 3.14, so packages installed from the Pip screen (Chaquopy
-  3.12 wheels) are not on its path; only the project folder and what the host app bundles (Kivy, pyjnius) are. Plan: this Activity will load a second Python runtime
-  with SDL2 and Kivy (see the Kivy plan); this step only proves the Activity can be launched.
+- **Kivy preview**: Kivy needs SDL and OpenGL, which Chaquopy (PyForge's own Python) doesn't provide, so Kivy apps run in
+  a **second Activity in its own process** (`android:process=":kivy"`) with a separate Python 3.14 runtime and Kivy 2.3.1,
+  like Toga previews they open full screen and *Back* returns here. Set the run mode to *Kivy*: Run first checks the project
+  (Python syntax, an `App` class and `.run()` call, `.kv` auto-load naming, `.kv` indentation), then starts the app and
+  tails its stdout/stderr into the Terminal until it is closed; Stop kills the process. Starter templates (New file) and
+  `.kv` syntax highlighting are included. The first launch unpacks the Python runtime and is slow.
+  This needs the **Kivy build** of PyForge: the *Build APK with Kivy* workflow (run by hand) builds
+  `android_extra/kivy_host_app` with kivyforge, grafts its Java sources, native libraries and `_python_bundle` assets into
+  the generated Gradle project, and the real `KivyActivity` (extends kivyforge's `PythonActivity`) replaces the spike of the
+  same name. `pyforge_kivy_entry.py` runs your script as `__main__`. The normal `build.yml` build only has the spike
+  Activity (no Python in it), and then Kivy Run says there is no Kivy runtime in this build.
+  Packages from the Pip screen: the Kivy process has its own Python 3.14, so pure-Python ones are importable (PyForge's
+  site-packages folder is put last on its path) but compiled ones (built for Chaquopy's 3.12) are not.
+  *Export -> Kivy app* (Buildozer repo + GitHub Actions workflow) still exists but is on hold while the preview is finished.
 - **Web mode (Flask / Django)**: set the run mode to *Web* (tap the editor subtitle, or Settings). `app.run()` in a Flask
   script is intercepted and the app is served by PyForge on a free local port and shown in **Preview** (with an address
   bar for other pages, e.g. `/admin/`). A script that only defines `app` / `application` (any WSGI app) works too. For
@@ -134,7 +123,6 @@ they can't render in the WebView. Browser-style permissions don't reach Android 
    that both ship under the same name with different contents. Chaquopy here is Python 3.12, so the two `libpython`
    files should not clash; the check covers everything else.
 
-Kivy is not included: it needs an SDL/OpenGL runtime that Chaquopy doesn't provide.
 
 ## Tests
 `python -m unittest discover -s tests -v` (desktop, no Android needed).

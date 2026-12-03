@@ -124,7 +124,7 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
 <section id="s-settings"><div class="pad"><div class="card"><h4>Theme</h4><div class="seg" id="set-theme"><button data-v="auto">Auto</button><button data-v="dark">Dark</button><button data-v="light">Light</button></div></div>
   <div class="card"><h4>Editor font size</h4><div style="display:flex;align-items:center;gap:16px"><button class="btn" id="fs-" style="border:1px solid var(--line)">A−</button><b id="fsv">14</b><button class="btn" id="fs+" style="border:1px solid var(--line)">A+</button></div></div>
   <div class="card"><h4>Run mode</h4><div class="seg" id="set-mode"><button data-v="console">Python</button><button data-v="flet">Flet</button><button data-v="toga">Toga</button><button data-v="web">Web</button><button data-v="kivy">Kivy</button></div>
-  <div class="tag" style="margin-top:8px"><b>Python</b>: plain scripts, output and input() in the Terminal. <b>Flet</b>: apps shown in Preview. <b>Toga</b>: scripts with build(app), shown full screen. <b>Web</b>: Flask or Django apps shown in Preview (<b>app.run()</b> or <b>manage.py</b>). <b>Kivy</b>: Kivy apps cannot run inside PyForge (they need python-for-android); Run checks the project, then use Export to build the APK on GitHub.</div></div></div></section>
+  <div class="tag" style="margin-top:8px"><b>Python</b>: plain scripts, output and input() in the Terminal. <b>Flet</b>: apps shown in Preview. <b>Toga</b>: scripts with build(app), shown full screen. <b>Web</b>: Flask or Django apps shown in Preview (<b>app.run()</b> or <b>manage.py</b>). <b>Kivy</b>: Run checks the project, then opens the app full screen in a second process (needs the Kivy build of PyForge; Back returns here).</div></div></div></section>
 </main>
 <button id="fab" class="run"></button>
 <div id="scrim"></div>
@@ -160,7 +160,7 @@ const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 let cur=null,tabs=[],dirty=false,saveT=null,logPos=0,logLines=[],partial='',lastUrl=null,screen='editor',st={},settings={theme:'dark',fontSize:14,mode:'console'},
  vis=[],visVer=-1,autoOpened=false,wasRunning=false,viewing=null,MAIN=['editor','preview','terminal'],lastMain='editor',unreadTerm=false,pickMode='copy',collapsed=new Set(),tree=[],projects={},history=[],hIdx=0,renderKey='',mq=matchMedia('(prefers-color-scheme: dark)');
-const MODES={console:'Python console',flet:'Flet preview',toga:'Toga preview',web:'Web app (Flask/Django)',kivy:'Kivy (check + GitHub build)'};
+const MODES={console:'Python console',flet:'Flet preview',toga:'Toga preview',web:'Web app (Flask/Django)',kivy:'Kivy preview'};
 
 /* ---------- dialogs & toast ---------- */
 function dlg({title,message,input,select,list,buttons=[]}){return new Promise(res=>{const sc=$('#dlg'),c=$('#dlgcard');

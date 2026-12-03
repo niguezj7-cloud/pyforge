@@ -27,30 +27,49 @@ public class KivyActivity extends PythonActivity {
 
     public static final String EXTRA_SCRIPT = "dev.pyforge.extra.SCRIPT";
     public static final String EXTRA_PROJECT = "dev.pyforge.extra.PROJECT";
+    public static final String EXTRA_SITE = "dev.pyforge.extra.SITE";
     public static final String STATUS_FILE = "pyforge_kivy_status.txt";
     public static final String LOG_FILE = "pyforge_kivy.log";
     public static final String ENV_SCRIPT = "PYFORGE_SCRIPT";
     public static final String ENV_PROJECT = "PYFORGE_PROJECT";
+    public static final String ENV_SITE = "PYFORGE_SITE";
     public static final String ENV_LOG = "PYFORGE_LOG";
+
+    private File filesDir;
+    private String status = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         String script = orEmpty(getIntent().getStringExtra(EXTRA_SCRIPT));
         String project = orEmpty(getIntent().getStringExtra(EXTRA_PROJECT));
+        String site = orEmpty(getIntent().getStringExtra(EXTRA_SITE));
         File filesDir = getFilesDir();
         try {
             // Must happen before super.onCreate(): that starts the native launcher, which starts CPython.
             Os.setenv(ENV_SCRIPT, script, true);
             Os.setenv(ENV_PROJECT, project, true);
+            Os.setenv(ENV_SITE, site, true);
             Os.setenv(ENV_LOG, new File(filesDir, LOG_FILE).getAbsolutePath(), true);
         } catch (Exception e) {
             Log.e(TAG, "could not set the PyForge environment", e);
         }
-        writeStatus(filesDir, "process=" + processName() + "\n"
+        this.filesDir = filesDir;
+        status = "host=kivy\n"
+                + "process=" + processName() + "\n"
                 + "pid=" + Process.myPid() + "\n"
                 + "script=" + script + "\n"
-                + "project=" + project + "\n");
+                + "project=" + project + "\n";
+        writeStatus(filesDir, status + "state=open\n");
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    protected void onDestroy() {
+        // Before super: SDL's onDestroy may end the process. PyForge stops following the log on this line.
+        if (filesDir != null) {
+            writeStatus(filesDir, status + "state=closed\n");
+        }
+        super.onDestroy();
     }
 
     private static String orEmpty(String s) {

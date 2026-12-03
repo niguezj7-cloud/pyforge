@@ -289,23 +289,25 @@ class Runner:
 
     # --------------------------------------------------------------- kivy
     def _run_kivy(self, path):
-        """Kivy needs python-for-android (SDL2), which PyForge's own runtime does not have, so there is
-        nothing to launch here. Check the project instead and point at the GitHub build."""
+        """Check the project, then start the Kivy host Activity (second process). With the Kivy runtime in
+        the build it runs the script and its output comes back here until it is closed or Stop kills it;
+        without it (the spike build, or not on Android) point at the GitHub build instead."""
         try:
-            self.log.info("Kivy apps cannot run inside PyForge's own runtime (Chaquopy): they need SDL. Checking the project first:")
+            self.log.info("Checking the Kivy project:")
             for line in kivytools.report(paths.root(), path.name if path.parent == paths.root() else "main.py"):
                 self.log.info(line)
-            self.log.info("Next: menu -> Export to GitHub -> Kivy app, push the zip, and run the Build APK action.")
-            # start the second-process Activity; with the Kivy runtime grafted in (build-kivy.yml) it runs the
-            # script, and its output comes back through a log file until the process ends or Stop kills it
-            started, lines, files_dir = kivyhost.launch_result(path, paths.root())
-            for line in lines:
+            launched = kivyhost.launch_result(path, paths.root(), site=paths.site_dir())
+            for line in launched.lines:
                 self.log.info(line)
-            if started:
-                kivyhost.follow_log(files_dir, self.log.info,
-                                    lambda: kivyhost.is_running() and not self._stopping)
+            if launched.started and launched.host == "kivy":
+                self.log.info("Kivy is starting in its own process; the first launch unpacks the Python runtime "
+                              "and can take a while. Back returns here.")
+                kivyhost.follow_log(launched.files_dir, self.log.info,
+                                    lambda: kivyhost.is_running(launched.files_dir) and not self._stopping)
                 if not self._stopping:
-                    self.log.info("--- Kivy process ended ---")
+                    self.log.info("--- Kivy closed ---")
+            else:
+                self.log.info("Kivy preview needs the Kivy build of PyForge: this build has no Kivy runtime.")
         finally:
             self.state.update(running=False)
 

@@ -11,6 +11,7 @@ import traceback
 
 ENV_SCRIPT = "PYFORGE_SCRIPT"
 ENV_PROJECT = "PYFORGE_PROJECT"
+ENV_SITE = "PYFORGE_SITE"
 ENV_LOG = "PYFORGE_LOG"
 
 
@@ -55,6 +56,7 @@ def run(env=None, finish=_finish_activity):
     """Run the requested script. Returns the exit code (0 ok, 1 error, 2 nothing to run)."""
     env = os.environ if env is None else env
     script, project, log = env.get(ENV_SCRIPT), env.get(ENV_PROJECT), env.get(ENV_LOG)
+    site = env.get(ENV_SITE)
     logfile = open(log, "w", encoding="utf-8", buffering=1) if log else open(os.devnull, "w")
     saved = (sys.stdout, sys.stderr, sys.argv[:], sys.path[:], os.getcwd())
     sys.stdout, sys.stderr = _Tee(saved[0], logfile), _Tee(saved[1], logfile)
@@ -63,6 +65,8 @@ def run(env=None, finish=_finish_activity):
         if not script:
             print(f"{ENV_SCRIPT} is not set: nothing to run")
             return 2
+        if site and os.path.isdir(site):
+            sys.path.append(site)  # last: the bundled Kivy wins. Pure-Python packages work; Chaquopy's compiled wheels do not
         if project:
             sys.path.insert(0, project)
             os.chdir(project)

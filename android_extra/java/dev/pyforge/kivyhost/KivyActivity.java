@@ -27,6 +27,14 @@ public class KivyActivity extends Activity {
     public static final String EXTRA_PROJECT = "dev.pyforge.extra.PROJECT";
     public static final String STATUS_FILE = "pyforge_kivy_status.txt";
 
+    private String status = "";
+
+    @Override
+    protected void onDestroy() {
+        writeStatus(status + "state=closed\n");  // PyForge stops following the log when it sees this
+        super.onDestroy();
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -35,10 +43,12 @@ public class KivyActivity extends Activity {
         String process = processName();
         int pid = Process.myPid();
 
-        writeStatus("process=" + process + "\n"
+        status = "host=spike\n"
+                + "process=" + process + "\n"
                 + "pid=" + pid + "\n"
                 + "script=" + script + "\n"
-                + "project=" + project + "\n");
+                + "project=" + project + "\n";
+        writeStatus(status + "state=open\n");
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

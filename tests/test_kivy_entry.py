@@ -52,6 +52,19 @@ class Entry(unittest.TestCase):
         self.assertIn("from helper", self.log.read_text())
         sys.modules.pop("helper", None)
 
+    def test_site_packages_are_importable_but_come_last(self):
+        site = self.dir / "site"
+        site.mkdir()
+        (site / "purepkg.py").write_text("NAME = 'pure'\n")
+        rc = self.run_script("import sys, purepkg\nprint(purepkg.NAME, sys.path[0] == sys.path[0], sys.path.index(%r) > 0)\n" % str(site),
+                             **{entry.ENV_SITE: str(site)})
+        self.assertEqual(rc, 0)
+        self.assertIn("pure", self.log.read_text())
+        sys.modules.pop("purepkg", None)
+
+    def test_missing_site_dir_is_ignored(self):
+        self.assertEqual(self.run_script("print('ok')\n", **{entry.ENV_SITE: str(self.dir / "nope")}), 0)
+
     def test_no_script_is_reported(self):
         rc = entry.run({entry.ENV_LOG: str(self.log)}, finish=lambda: None)
         self.assertEqual(rc, 2)
@@ -67,11 +80,21 @@ class StaysInSync(unittest.TestCase):
     def test_real_activity_matches_python(self):
         self.assertIn("package dev.pyforge.kivyhost;", self.java)
         self.assertIn("class KivyActivity extends PythonActivity", self.java)
-        for name in ("EXTRA_SCRIPT", "EXTRA_PROJECT", "STATUS_FILE", "LOG_FILE"):
+        for name in ("EXTRA_SCRIPT", "EXTRA_PROJECT", "EXTRA_SITE", "STATUS_FILE", "LOG_FILE"):
             self.assertEqual(self.const(name), getattr(kivyhost, name))
         self.assertEqual(self.const("ENV_SCRIPT"), entry.ENV_SCRIPT)
         self.assertEqual(self.const("ENV_PROJECT"), entry.ENV_PROJECT)
+        self.assertEqual(self.const("ENV_SITE"), entry.ENV_SITE)
         self.assertEqual(self.const("ENV_LOG"), entry.ENV_LOG)
+
+    def test_both_activities_report_host_and_closed_state(self):
+        spike = (ROOT / "android_extra/java/dev/pyforge/kivyhost/KivyActivity.java").read_text()
+        for src, host in ((spike, "host=spike"), (self.java, "host=kivy")):
+            self.assertIn(host, src)
+            self.assertIn("state=open", src)
+            self.assertIn("state=closed", src)
+        # the real host writes "closed" before SDL's onDestroy, which may end the process
+        self.assertLess(self.java.index("state=closed"), self.java.index("super.onDestroy()"))
 
     def test_env_is_set_before_the_native_launcher_starts(self):
         self.assertLess(self.java.index("Os.setenv(ENV_SCRIPT"), self.java.index("super.onCreate(savedInstanceState)"))

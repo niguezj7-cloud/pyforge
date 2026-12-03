@@ -11,7 +11,9 @@ tested on the desktop with fakes. Nothing here raises on a desktop or when the A
 failures come back as log lines.
 """
 import os
+import signal
 import time
+from collections import namedtuple
 from pathlib import Path
 
 # These must match KivyActivity.java and pyproject.toml (tests/test_kivyhost.py checks it).
@@ -19,8 +21,15 @@ ACTIVITY_CLASS = "dev.pyforge.kivyhost.KivyActivity"
 PROCESS_SUFFIX = ":kivy"
 EXTRA_SCRIPT = "dev.pyforge.extra.SCRIPT"
 EXTRA_PROJECT = "dev.pyforge.extra.PROJECT"
+EXTRA_SITE = "dev.pyforge.extra.SITE"
 STATUS_FILE = "pyforge_kivy_status.txt"
 LOG_FILE = "pyforge_kivy.log"
+
+
+# started: the Activity reported in; host: "kivy" (real runtime) or "spike" (no Python in it) or None
+Launched = namedtuple("Launched", "started lines files_dir host")
+
+_last_files_dir = None  # where the last launch put its status and log files
 
 
 def parse_status(text):
@@ -46,27 +55,29 @@ def _files_dir(act):
 
 def launch(script, project, **kw):
     """Start the second Activity and wait for it to report in. Returns log lines."""
-    return launch_result(script, project, **kw)[1]
+    return launch_result(script, project, **kw).lines
 
 
-def launch_result(script, project, *, get_activity=None, jclass=None, wait=5.0, sleep=time.sleep):
-    """Like launch(), but returns (started, log lines, files dir) so the caller can follow the log."""
+def launch_result(script, project, *, site=None, get_activity=None, jclass=None, wait=5.0, sleep=time.sleep):
+    """Like launch(), but returns a Launched tuple so the caller can follow the log."""
+    global _last_files_dir
     try:
         if get_activity is None or jclass is None:
             get_activity, jclass, _ = _android()
         act = get_activity()
         status = _files_dir(act) / STATUS_FILE
     except Exception:  # noqa: not on Android (no java module / no activity)
-        return False, ["second Activity: skipped (not running on Android)"], None
+        return Launched(False, ["second Activity: skipped (not running on Android)"], None, None)
 
     files = status.parent
+    _last_files_dir = files
     for stale in (status, files / LOG_FILE):  # an old status file would fake a success, an old log would repeat
         try:
             stale.unlink()
         except FileNotFoundError:
             pass
         except OSError as e:
-            return False, [f"second Activity: cannot clear {stale.name} ({e})"], files
+            return Launched(False, [f"second Activity: cannot clear {stale.name} ({e})"], files, None)
 
     try:
         intent = jclass("android.content.Intent")()
@@ -74,10 +85,12 @@ def launch_result(script, project, *, get_activity=None, jclass=None, wait=5.0, 
         # /data/data/<pkg> is a symlink to /data/user/0/<pkg>: send one spelling of each path
         intent.putExtra(EXTRA_SCRIPT, str(Path(script).resolve()))
         intent.putExtra(EXTRA_PROJECT, str(Path(project).resolve()))
+        if site:  # PyForge's pip folder: the Kivy process may import its pure-Python packages
+            intent.putExtra(EXTRA_SITE, str(Path(site).resolve()))
         act.startActivity(intent)
     except Exception as e:  # noqa: ActivityNotFoundException, SecurityException, ...
-        return False, [f"second Activity: could not start ({type(e).__name__}: {e})",
-                       f"  check that {ACTIVITY_CLASS} is in the APK and declared in the manifest"], files
+        return Launched(False, [f"second Activity: could not start ({type(e).__name__}: {e})",
+                                f"  check that {ACTIVITY_CLASS} is in the APK and declared in the manifest"], files, None)
 
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
@@ -87,8 +100,8 @@ def launch_result(script, project, *, get_activity=None, jclass=None, wait=5.0, 
                 break
         sleep(0.2)
     else:
-        return False, [f"second Activity: start requested, but it has not reported in after {wait:g}s",
-                       "  it may be crashing: check `adb logcat` for the :kivy process"], files
+        return Launched(False, [f"second Activity: start requested, but it has not reported in after {wait:g}s",
+                                "  it may be crashing: check `adb logcat` for the :kivy process"], files, None)
 
     mine, theirs = os.getpid(), info["pid"]
     lines = [f"second Activity: running in process '{info.get('process', '?')}' (pid {theirs}); PyForge is pid {mine}"]
@@ -96,7 +109,7 @@ def launch_result(script, project, *, get_activity=None, jclass=None, wait=5.0, 
         lines.append("  WARNING: same process. android:process=\":kivy\" is missing from the manifest entry")
     else:
         lines.append("  separate process: OK")
-    return True, lines, files
+    return Launched(True, lines, files, info.get("host"))
 
 
 def _kivy_processes(get_activity, jclass, cast):
@@ -111,24 +124,63 @@ def _kivy_processes(get_activity, jclass, cast):
     return [i for i in list(running) if str(i.processName).endswith(PROCESS_SUFFIX)], jclass
 
 
-def is_running(*, get_activity=None, jclass=None, cast=None):
-    """True while the ':kivy' process exists."""
+def _pid_alive(pid):
     try:
-        return bool(_kivy_processes(get_activity, jclass, cast)[0])
-    except Exception:  # noqa: not on Android, or the platform refused
+        os.kill(pid, 0)  # signal 0 only checks; allowed for our own app's other processes
+    except PermissionError:
+        return True
+    except (ProcessLookupError, OSError):
         return False
+    return True
 
 
-def stop(*, get_activity=None, jclass=None, cast=None):
+def _status(files_dir=None):
+    """The Kivy Activity's status file as a dict ({} if there is none)."""
+    d = files_dir or _last_files_dir
+    if d is None:
+        return {}
+    try:
+        return parse_status((Path(d) / STATUS_FILE).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return {}
+
+
+def is_running(files_dir=None):
+    """True while the Kivy Activity is open: its process exists and it has not written state=closed.
+
+    Not based on ActivityManager's process list: the status file and the pid are enough, and the Activity
+    writes state=closed in onDestroy, because Android keeps an app's process alive after its Activity ends."""
+    info = _status(files_dir)
+    try:
+        pid = int(info.get("pid", ""))
+    except ValueError:
+        return False
+    return info.get("state") != "closed" and _pid_alive(pid)
+
+
+def stop(*, files_dir=None, get_activity=None, jclass=None, cast=None):
     """Kill the ':kivy' process if it is running. Returns how many processes were killed."""
     try:
         procs, jc = _kivy_processes(get_activity, jclass, cast)
         killer = jc("android.os.Process")
         for info in procs:
             killer.killProcess(info.pid)
-        return len(procs)
-    except Exception:  # noqa: not on Android, or the platform refused
+        if procs:
+            return len(procs)
+    except Exception:  # noqa: not on Android, or the platform refused: fall back to the pid below
+        pass
+    info = _status(files_dir)
+    try:
+        pid = int(info.get("pid", ""))
+    except ValueError:
         return 0
+    if info.get("state") != "closed" and pid != os.getpid() and _pid_alive(pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+            return 1
+        except OSError:
+            return 0
+    return 0
 
 
 def follow_log(files_dir, emit, alive, *, sleep=time.sleep, poll=0.25):
