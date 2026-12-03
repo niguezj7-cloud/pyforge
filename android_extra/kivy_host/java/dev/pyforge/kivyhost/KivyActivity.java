@@ -70,6 +70,10 @@ public class KivyActivity extends PythonActivity {
             writeStatus(filesDir, status + "state=closed\n");
         }
         super.onDestroy();
+        // CPython cannot be started twice in one process: Kivy's Cython modules (kivy._clock, ...) come up
+        // half-initialised and the next launch fails with "cannot import name 'CyClockBase'". Android keeps the
+        // process alive after the Activity ends, so end it here: every launch gets a fresh interpreter.
+        Process.killProcess(Process.myPid());
     }
 
     private static String orEmpty(String s) {

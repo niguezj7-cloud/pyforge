@@ -96,6 +96,11 @@ class StaysInSync(unittest.TestCase):
         # the real host writes "closed" before SDL's onDestroy, which may end the process
         self.assertLess(self.java.index("state=closed"), self.java.index("super.onDestroy()"))
 
+    def test_process_ends_with_the_activity_so_python_is_never_started_twice(self):
+        # a second CPython start in the same process leaves kivy._clock half-initialised
+        self.assertIn("Process.killProcess(Process.myPid())", self.java)
+        self.assertLess(self.java.index("super.onDestroy()"), self.java.index("Process.killProcess(Process.myPid())"))
+
     def test_env_is_set_before_the_native_launcher_starts(self):
         self.assertLess(self.java.index("Os.setenv(ENV_SCRIPT"), self.java.index("super.onCreate(savedInstanceState)"))
 

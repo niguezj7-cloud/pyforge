@@ -71,6 +71,13 @@ def launch_result(script, project, *, site=None, get_activity=None, jclass=None,
 
     files = status.parent
     _last_files_dir = files
+    # A ':kivy' process left over from an earlier run still holds an initialised CPython, which cannot be
+    # started again (kivy._clock fails to import). Kill it so this launch gets a fresh process.
+    try:
+        if stop(files_dir=files, get_activity=get_activity, jclass=jclass):
+            sleep(0.5)
+    except Exception:  # noqa: best effort
+        pass
     for stale in (status, files / LOG_FILE):  # an old status file would fake a success, an old log would repeat
         try:
             stale.unlink()
