@@ -28,8 +28,8 @@ jobs:
           cp -r android_extra/java/. "$main_dir/java/"
           echo "Java sources now in $main_dir/java:"
           find "$main_dir/java" -name '*.java'
-      - run: briefcase build android --no-input
-      - run: briefcase package android -p debug-apk --no-input
+      - run: bash tools/retry.sh 3 briefcase build android --no-input
+      - run: bash tools/retry.sh 3 briefcase package android -p debug-apk --no-input
       - name: Check the Activity is in the APK
         run: |
           set -e

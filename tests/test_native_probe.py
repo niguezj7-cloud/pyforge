@@ -71,3 +71,29 @@ class ProbeWorkflow(unittest.TestCase):
             self.assertIn(f"name: {name}", wf if name == "kivy-runtime-apk" else build)
             self.assertIn(name, wf)
         self.assertIn("tools/compare_native_libs.py", wf)
+
+
+class RetryScript(unittest.TestCase):
+    def run_retry(self, attempts, script):
+        import os, subprocess
+        env = dict(os.environ, RETRY_SLEEP="0")
+        return subprocess.run(["bash", str(ROOT / "tools/retry.sh"), str(attempts), "bash", "-c", script],
+                              capture_output=True, text=True, env=env)
+
+    def test_retries_until_the_command_succeeds(self):
+        counter = Path(tempfile.mkdtemp()) / "n"
+        script = f'n=$(cat {counter} 2>/dev/null || echo 0); echo $((n+1)) > {counter}; [ "$n" -ge 2 ]'
+        r = self.run_retry(5, script)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.count("failed"), 2)
+
+    def test_gives_up_after_the_last_attempt(self):
+        r = self.run_retry(2, "exit 7")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("attempt 2/2 failed", r.stdout)
+
+    def test_workflows_use_it_for_the_gradle_builds(self):
+        for name in ("build.yml", "build-kivy.yml"):
+            wf = (ROOT / ".github/workflows" / name).read_text()
+            self.assertIn("tools/retry.sh 3 briefcase build android --no-input", wf)
+        self.assertIn("retry.sh\" 3 kivyforge build", (ROOT / ".github/workflows/build-kivy.yml").read_text())

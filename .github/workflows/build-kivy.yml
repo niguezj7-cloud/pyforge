@@ -25,7 +25,7 @@ jobs:
         run: |
           kivyforge doctor -p android || true
           kivyforge lock -p android
-          kivyforge build -p android --debug --abi arm64_v8a
+          bash "$GITHUB_WORKSPACE/tools/retry.sh" 3 kivyforge build -p android --debug --abi arm64_v8a
       - name: Collect the parts to graft
         run: |
           set -e
@@ -77,8 +77,8 @@ jobs:
           if [ -d kivy-host/libs ]; then mkdir -p "$app_dir/libs"; cp -r kivy-host/libs/. "$app_dir/libs/"; fi
           cat android_extra/kivy_host/gradle-extra.gradle >> "$app_dir/build.gradle"
           echo "Grafted into $main_dir:"; ls "$main_dir/jniLibs/arm64-v8a" | head -40; ls "$main_dir/assets"
-      - run: briefcase build android --no-input
-      - run: briefcase package android -p debug-apk --no-input
+      - run: bash tools/retry.sh 3 briefcase build android --no-input
+      - run: bash tools/retry.sh 3 briefcase package android -p debug-apk --no-input
       - name: Check the Kivy pieces are in the APK
         run: |
           set -e
