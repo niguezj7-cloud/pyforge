@@ -1,0 +1,46 @@
+# Can a second Python runtime (Kivy on the python.org Android runtime) share an APK with Chaquopy's?
+# Builds PyForge's APK and kivyforge's hello-android example (Python 3.14, Kivy 2.3.1, SDL2), then lists
+# any native library that both ship under the same name with different contents. Run it by hand.
+name: Probe native libs
+on: workflow_dispatch
+jobs:
+  pyforge:
+    uses: ./.github/workflows/build.yml
+
+  kivy-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Get kivyforge (pinned commit)
+        run: |
+          git clone https://github.com/ElliotGarbus/kivyforge kf
+          git -C kf checkout a2950b917ecf86272f0f63589f814f3c08cfe202
+          pip install "./kf[android]"
+      - name: Build the hello-android example (debug, arm64 only)
+        working-directory: kf/examples/mobile/hello-android
+        run: |
+          kivyforge doctor -p android || true
+          kivyforge build -p android --debug --abi arm64_v8a
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          apk=$(find . -path '*outputs/apk/debug*' -name '*.apk' | head -n 1)
+          test -n "$apk" || { echo "no debug APK found"; exit 1; }
+          cp "$apk" "$GITHUB_WORKSPACE/out/kivy-runtime-debug.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kivy-runtime-apk
+          path: out/*.apk
+
+  compare:
+    needs: [pyforge, kivy-runtime]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: pyforge-debug-apk, path: apks/pyforge }
+      - uses: actions/download-artifact@v4
+        with: { name: kivy-runtime-apk, path: apks/kivy }
+      - name: Compare lib/ folders
+        run: python3 tools/compare_native_libs.py apks/pyforge/*.apk apks/kivy/*.apk

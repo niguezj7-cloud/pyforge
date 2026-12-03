@@ -117,6 +117,10 @@ they can't render in the WebView. Browser-style permissions don't reach Android 
 6. The second-process Activity: that it launches, that the Terminal reports a different pid, and that the Gradle step
    finds the generated project (the workflow looks for `src/main/AndroidManifest.xml` under `build/`).
 7. Whether a second Python runtime's native libraries can share the APK with Chaquopy's (duplicate file names).
+   Settle this with the **Probe native libs** workflow (Actions -> run by hand). It builds this APK and kivyforge's
+   hello-android example (Python 3.14, Kivy 2.3.1), then `tools/compare_native_libs.py` lists any `lib/<abi>/*.so`
+   that both ship under the same name with different contents. Chaquopy here is Python 3.12, so the two `libpython`
+   files should not clash; the check covers everything else.
 
 Kivy is not included: it needs an SDL/OpenGL runtime that Chaquopy doesn't provide.
 
