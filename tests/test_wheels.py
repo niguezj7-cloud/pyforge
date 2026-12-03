@@ -68,6 +68,16 @@ class RepoFirst(unittest.TestCase):
     def test_index_url_gets_a_trailing_slash(self):
         self.assertEqual(pkgmgr.wheels_index(), "https://me.example/simple/")
 
+    def test_new_users_get_the_project_index_and_can_clear_it(self):
+        home = Path(tempfile.mkdtemp())
+        paths.set_home(home)
+        self.assertEqual(paths.get_settings()["wheelsIndex"], paths.DEFAULT_WHEELS_INDEX)
+        self.assertTrue(paths.DEFAULT_WHEELS_INDEX.endswith("/simple/"))
+        self.assertEqual(pkgmgr.wheels_index(), paths.DEFAULT_WHEELS_INDEX)
+        paths.update_settings({"wheelsIndex": ""})
+        self.assertEqual(pkgmgr.wheels_index(), "")
+        paths.set_home(self.tmp)
+
     def test_settings_reject_a_non_http_index(self):
         with self.assertRaises(ValueError):
             paths.update_settings({"wheelsIndex": "ftp://x"})

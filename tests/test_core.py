@@ -28,12 +28,13 @@ class PkgMgr(unittest.TestCase):
         make_wheel(self.tmp / "a.whl", "alpha", "1.0", {"alpha/__init__.py": "X=1", "shared/s.py": ""}, ["beta>=1", "gamma; extra == 'x'", "delta; python_version < '3'"])
         make_wheel(self.tmp / "b.whl", "beta", "1.2", {"beta/__init__.py": "", "shared/s.py": ""})
         self.wheels = {"alpha": ("1.0", self.tmp / "a.whl"), "beta": ("1.2", self.tmp / "b.whl")}
-        self._pick, self._dl = pkgmgr._pick, pkgmgr._download
+        self._pick, self._dl, self._repo = pkgmgr._pick, pkgmgr._download, pkgmgr._pick_repo
+        pkgmgr._pick_repo = lambda *a: None  # the default wheels index would hit the network
         pkgmgr._pick = lambda name, spec, log: ("test", self.wheels[name][0], name + ".whl", name, None)
         pkgmgr._download = lambda url, fn, sha, log: self.wheels[url][1]
 
     def tearDown(self):
-        pkgmgr._pick, pkgmgr._download = self._pick, self._dl
+        pkgmgr._pick, pkgmgr._download, pkgmgr._pick_repo = self._pick, self._dl, self._repo
         sys.path[:] = [p for p in sys.path if p != str(paths.site_dir())]
 
     def test_install_resolves_deps_and_skips_extras_and_markers(self):

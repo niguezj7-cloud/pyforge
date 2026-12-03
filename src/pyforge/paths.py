@@ -158,7 +158,8 @@ def list_tree(limit=800, max_depth=6):
     return sorted(out, key=key)[:limit]
 
 
-SETTINGS_DEFAULTS = {"theme": "dark", "fontSize": 14, "mode": "console", "wheelsIndex": ""}
+DEFAULT_WHEELS_INDEX = "https://niguezj7-cloud.github.io/pyForge-wheels/simple/"  # the project's wheel repo (Build wheels workflow)
+SETTINGS_DEFAULTS = {"theme": "dark", "fontSize": 14, "mode": "console", "wheelsIndex": DEFAULT_WHEELS_INDEX}
 SETTINGS_CHOICES = {"theme": ("auto", "dark", "light"), "mode": ("console", "flet", "toga", "web", "kivy")}
 
 
