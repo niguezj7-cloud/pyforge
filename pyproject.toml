@@ -26,6 +26,11 @@ requires = ["toga-android>=0.4.8"]
 android_abis = ["arm64-v8a"]
 # The IDE page and Flet previews are served from http://127.0.0.1 inside the WebView.
 android_manifest_application_attrs_extra_content = 'android:usesCleartextTraffic="true" android:requestLegacyExternalStorage="true"'
+# Second-process Activity (Kivy host spike). Its Java source is android_extra/java; the build workflow
+# copies it into the generated Gradle project. android:process makes it run in its own process.
+android_manifest_application_extra_content = """
+<activity android:name="dev.pyforge.kivyhost.KivyActivity" android:process=":kivy" android:exported="false" android:label="PyForge Kivy host" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"/>
+"""
 # Permissions. The dangerous ones (camera, microphone, notifications, media, storage) must also be
 # allowed at runtime: use the Permissions screen (menu -> Permissions).
 android_manifest_extra_content = """

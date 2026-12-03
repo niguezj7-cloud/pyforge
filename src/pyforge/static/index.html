@@ -64,7 +64,7 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
 .tag{font-size:12px;color:var(--dim)}
 .btn{padding:9px 14px;border-radius:6px;text-transform:uppercase;font-weight:600;font-size:13px;letter-spacing:.04em;color:var(--accT)}
 .btn.fill{background:var(--acc);color:var(--onacc)}.btn.danger{color:var(--bad)}.btn:disabled{opacity:.5}
-.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{flex:1;padding:9px 6px;color:var(--dim);font-size:14px}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{flex:1;padding:9px 2px;color:var(--dim);font-size:13px}
 .seg button.on{background:var(--acc);color:var(--onacc);font-weight:600}
 .chips{display:flex;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
 .chip{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:18px;padding:5px 12px;font-size:13px;color:var(--text)}.chip svg{width:18px;height:18px}
@@ -116,14 +116,15 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
   <div class="tag" style="margin-top:8px">Scripts can use these only after you allow them here. Storage opens the system “All files access” screen.</div></div></div></section>
 <section id="s-export"><div class="pad"><div class="card"><h4>Export to GitHub (APK build)</h4>
   <input id="exp-name" placeholder="App name" style="width:100%;margin-bottom:8px">
-  <div style="display:flex;gap:8px;margin-bottom:8px"><select id="exp-fw" style="flex:1;min-width:0"><option value="flet">Flet app</option><option value="toga">Toga app</option></select><select id="exp-entry" style="flex:1;min-width:0"></select></div>
+  <div style="display:flex;gap:8px;margin-bottom:8px"><select id="exp-fw" style="flex:1;min-width:0"><option value="flet">Flet app</option><option value="toga">Toga app</option><option value="kivy">Kivy app</option></select><select id="exp-entry" style="flex:1;min-width:0"></select></div>
+  <select id="exp-orient" hidden style="width:100%;margin-bottom:8px" title="Screen orientation"><option value="portrait">Orientation: portrait</option><option value="landscape">Orientation: landscape</option><option value="all">Orientation: all</option></select>
   <div id="exp-perms" style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:10px"></div>
   <button id="exp-go" class="btn fill">Export project…</button>
   <div class="tag" id="exp-msg" style="margin-top:8px">Saves a zip with your project, build config and a GitHub Actions workflow that builds the APK.</div></div></div></section>
 <section id="s-settings"><div class="pad"><div class="card"><h4>Theme</h4><div class="seg" id="set-theme"><button data-v="auto">Auto</button><button data-v="dark">Dark</button><button data-v="light">Light</button></div></div>
   <div class="card"><h4>Editor font size</h4><div style="display:flex;align-items:center;gap:16px"><button class="btn" id="fs-" style="border:1px solid var(--line)">A−</button><b id="fsv">14</b><button class="btn" id="fs+" style="border:1px solid var(--line)">A+</button></div></div>
-  <div class="card"><h4>Run mode</h4><div class="seg" id="set-mode"><button data-v="console">Python</button><button data-v="flet">Flet</button><button data-v="toga">Toga</button><button data-v="web">Web</button></div>
-  <div class="tag" style="margin-top:8px"><b>Python</b>: plain scripts, output and input() in the Terminal. <b>Flet</b>: apps shown in Preview. <b>Toga</b>: scripts with build(app), shown full screen. <b>Web</b>: Flask or Django apps shown in Preview (<b>app.run()</b> or <b>manage.py</b>).</div></div></div></section>
+  <div class="card"><h4>Run mode</h4><div class="seg" id="set-mode"><button data-v="console">Python</button><button data-v="flet">Flet</button><button data-v="toga">Toga</button><button data-v="web">Web</button><button data-v="kivy">Kivy</button></div>
+  <div class="tag" style="margin-top:8px"><b>Python</b>: plain scripts, output and input() in the Terminal. <b>Flet</b>: apps shown in Preview. <b>Toga</b>: scripts with build(app), shown full screen. <b>Web</b>: Flask or Django apps shown in Preview (<b>app.run()</b> or <b>manage.py</b>). <b>Kivy</b>: Kivy apps cannot run inside PyForge (they need python-for-android); Run checks the project, then use Export to build the APK on GitHub.</div></div></div></section>
 </main>
 <button id="fab" class="run"></button>
 <div id="scrim"></div>
@@ -159,7 +160,7 @@ const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 let cur=null,tabs=[],dirty=false,saveT=null,logPos=0,logLines=[],partial='',lastUrl=null,screen='editor',st={},settings={theme:'dark',fontSize:14,mode:'console'},
  vis=[],visVer=-1,autoOpened=false,wasRunning=false,viewing=null,MAIN=['editor','preview','terminal'],lastMain='editor',unreadTerm=false,pickMode='copy',collapsed=new Set(),tree=[],projects={},history=[],hIdx=0,renderKey='',mq=matchMedia('(prefers-color-scheme: dark)');
-const MODES={console:'Python console',flet:'Flet preview',toga:'Toga preview',web:'Web app (Flask/Django)'};
+const MODES={console:'Python console',flet:'Flet preview',toga:'Toga preview',web:'Web app (Flask/Django)',kivy:'Kivy (check + GitHub build)'};
 
 /* ---------- dialogs & toast ---------- */
 function dlg({title,message,input,select,list,buttons=[]}){return new Promise(res=>{const sc=$('#dlg'),c=$('#dlgcard');
@@ -189,11 +190,18 @@ $('#fs-').onclick=()=>setSetting('fontSize',settings.fontSize-1);$('#fs\\+').onc
 const KW=new Set('False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield'.split(' '));
 const BI=new Set('self cls print len range int str float list dict set tuple open input isinstance enumerate zip map filter sum min max abs sorted reversed super type bool bytes any all round iter next format getattr setattr hasattr repr ord chr'.split(' '));
 const RE=/(#.*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(^[ \t]*@[\w.]+)|(\b\d[\d_.]*\b)|(\b[A-Za-z_]\w*\b)/gm;
-function hi(t){let out='',last=0,m;RE.lastIndex=0;while((m=RE.exec(t))){out+=esc(t.slice(last,m.index));last=RE.lastIndex;
+function hiPy(t){let out='',last=0,m;RE.lastIndex=0;while((m=RE.exec(t))){out+=esc(t.slice(last,m.index));last=RE.lastIndex;
  if(m[1])out+='<span class="cm">'+esc(m[1])+'</span>';else if(m[2])out+='<span class="st">'+esc(m[2])+'</span>';else if(m[3])out+='<span class="dc">'+esc(m[3])+'</span>';
  else if(m[4])out+='<span class="nu">'+m[4]+'</span>';
  else{const w=m[5],isDef=/(def|class)\s+$/.test(t.slice(Math.max(0,m.index-10),m.index));out+=KW.has(w)?'<span class="kw">'+w+'</span>':isDef?'<span class="fn">'+w+'</span>':BI.has(w)?'<span class="bi">'+w+'</span>':w}}
  return out+esc(t.slice(last))+'\n'}
+const KVRE=/(^[ \t]*#:\w+.*)|(#.*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(^[ \t]*<[^>\n]+>[ \t]*:)|(\b\d[\d_.]*\b)|(^[ \t]*[A-Za-z_][\w.]*[ \t]*(?=:))|(\b[A-Za-z_]\w*\b)/gm;
+const KVW=new Set(['self','root','app','args','True','False','None']);
+function hiKv(t){let out='',last=0,m;KVRE.lastIndex=0;while((m=KVRE.exec(t))){out+=esc(t.slice(last,m.index));last=KVRE.lastIndex;const x=esc(m[0]);
+ if(m[1])out+='<span class="dc">'+x+'</span>';else if(m[2])out+='<span class="cm">'+x+'</span>';else if(m[3])out+='<span class="st">'+x+'</span>';else if(m[4])out+='<span class="fn">'+x+'</span>';
+ else if(m[5])out+='<span class="nu">'+x+'</span>';else if(m[6])out+='<span class="'+(/^\s*[A-Z]/.test(m[0])?'fn':'bi')+'">'+x+'</span>';else out+=KVW.has(m[0])?'<span class="kw">'+x+'</span>':x}
+ return out+esc(t.slice(last))+'\n'}
+function hi(t){const n=(cur||'').toLowerCase();return n.endsWith('.kv')?hiKv(t):(!n||/\.(pyw?|pyi)$/.test(n))?hiPy(t):esc(t)+'\n'}
 const src=$('#src'),hl=$('#hl'),ln=$('#ln'),cl=$('#cl');let raf=0,nLines=0;
 function curLine(){const i=src.value.slice(0,src.selectionStart).split('\n').length-1,lh=settings.fontSize*1.5;cl.style.height=lh+'px';cl.style.transform=`translateY(${10+i*lh-src.scrollTop}px)`}
 function gutter(){const n=src.value.split('\n').length;if(n!==nLines){nLines=n;ln.textContent=Array.from({length:n},(_,i)=>i+1).join('\n')}ln.scrollTop=src.scrollTop}
@@ -343,12 +351,13 @@ $('#perm-all').onclick=()=>askPerm('all');
 const PERM_GROUPS=[['camera','Camera'],['microphone','Microphone'],['storage','Storage'],['notifications','Notifications'],['media','Media']];
 $('#exp-perms').innerHTML=PERM_GROUPS.map(([id,l])=>`<label class="tag" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-xp="${id}" checked style="padding:0">${l}</label>`).join('');
 let expInit=false;
+function expFw(){$('#exp-orient').hidden=$('#exp-fw').value!=='kivy'}$('#exp-fw').onchange=expFw;
 async function expRefresh(){try{const f=(await api('files')).filter(x=>x.endsWith('.py')&&!x.includes('/'));const e=$('#exp-entry'),keep=e.value;
  e.innerHTML=f.map(n=>`<option>${esc(n)}</option>`).join('');e.value=f.includes(keep)?keep:(cur&&f.includes(cur)?cur:(f.includes('main.py')?'main.py':f[0]||''));
  if(!$('#exp-name').value){const p=await api('project');$('#exp-name').value=p.name==='Workspace'?'My App':p.name}
- if(!expInit){expInit=true;$('#exp-fw').value=settings.mode==='toga'?'toga':'flet'}}catch(e){}}
+ if(!expInit){expInit=true;$('#exp-fw').value=settings.mode==='toga'?'toga':settings.mode==='kivy'?'kivy':'flet'}expFw()}catch(e){}}
 $('#exp-go').onclick=async()=>{const b=$('#exp-go'),m=$('#exp-msg');b.disabled=true;await save();m.textContent='Building the project…';
- try{let s=await post('export',{name:$('#exp-name').value,framework:$('#exp-fw').value,entry:$('#exp-entry').value,permissions:$$('[data-xp]:checked').map(x=>x.dataset.xp)});
+ try{let s=await post('export',{name:$('#exp-name').value,framework:$('#exp-fw').value,orientation:$('#exp-orient').value,entry:$('#exp-entry').value,permissions:$$('[data-xp]:checked').map(x=>x.dataset.xp)});
   m.textContent='Choose where to save the zip…';while(s.pending){await new Promise(r=>setTimeout(r,500));s=await api('export')}
   m.textContent=s.error?'Failed: '+s.error:s.saved?'Saved '+s.saved+'. Unzip, push to GitHub, then run the Build APK action.':'Cancelled.'}
  catch(e){m.textContent='Failed: '+e.message}finally{b.disabled=false}};

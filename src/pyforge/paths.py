@@ -159,7 +159,7 @@ def list_tree(limit=800, max_depth=6):
 
 
 SETTINGS_DEFAULTS = {"theme": "dark", "fontSize": 14, "mode": "console"}
-SETTINGS_CHOICES = {"theme": ("auto", "dark", "light"), "mode": ("console", "flet", "toga", "web")}
+SETTINGS_CHOICES = {"theme": ("auto", "dark", "light"), "mode": ("console", "flet", "toga", "web", "kivy")}
 
 
 def get_settings():

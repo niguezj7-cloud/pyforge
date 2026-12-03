@@ -945,5 +945,141 @@ class StopCleanup(unittest.TestCase):
         self.r.stop()
         self.assertTrue(srv.should_exit and srv.force_exit)
 
+
+class KivySide(unittest.TestCase):
+    GOOD = ("from kivy.app import App\nfrom kivy.uix.label import Label\n\n\nclass DemoApp(App):\n"
+            "    def build(self):\n        return Label(text='hi')\n\n\nDemoApp().run()\n")
+
+    def setUp(self):
+        from pyforge import kivytools
+        self.k = kivytools
+        self.root = Path(tempfile.mkdtemp())
+        self.out = Path(tempfile.mkdtemp())
+
+    def levels(self, entry="main.py"):
+        return self.k.check_project(self.root, entry)
+
+    def test_a_good_project_is_clean_and_kv_autoloads(self):
+        (self.root / "main.py").write_text(self.GOOD)
+        (self.root / "demo.kv").write_text("<Label>:\n    font_size: sp(20)\n")
+        res = self.levels()
+        self.assertEqual([lv for lv, _ in res if lv != "ok"], [])
+        self.assertTrue(any("demo.kv loads automatically for DemoApp" in t for _, t in res))
+        self.assertEqual(self.k.kv_name_for("FooBarApp"), "foobar.kv")
+        self.assertEqual(self.k.kv_name_for("Demo"), "demo.kv")
+
+    def test_problems_are_reported_with_places_and_fixes(self):
+        (self.root / "main.py").write_text("import tkinter\nimport pandas\nfrom kivy.app import App\nclass MyApp(App):\n    pass\n")
+        (self.root / "other.kv").write_text("<Label>:\n\t    text: 'x'\n")
+        (self.root / "broken.py").write_text("def f(:\n    pass\n")
+        res = self.levels()
+        text = "\n".join(f"{lv}: {t}" for lv, t in res)
+        self.assertIn("error: broken.py:1:", text)
+        self.assertIn("error: import tkinter", text)
+        self.assertIn("warn: import pandas", text)
+        self.assertIn("warn: main.py never calls .run()", text)
+        self.assertIn("error: other.kv:2: tabs and spaces mixed", text)
+        self.assertIn("warn: other.kv will not be loaded: rename it to my.kv or call Builder.load_file('other.kv')", text)
+        (self.root / "main.py").write_text("x = 1\n")
+        self.assertIn("No App subclass found", "\n".join(t for _, t in self.levels()))
+
+    def test_requirements_detection(self):
+        (self.root / "main.py").write_text("import os, requests, jnius, android\nfrom PIL import Image\nimport kivy\nfrom kivy.app import App\n")
+        files = [("main.py", self.root / "main.py")]
+        self.assertEqual(self.k.requirements(files),
+                         ["python3", "kivy", "pillow", "requests", "urllib3", "chardet", "idna", "certifi"])
+
+    def test_export_zip_has_buildozer_spec_workflow_and_assets(self):
+        import configparser, zipfile
+        from pyforge import exporter
+        (self.root / "main.py").write_text(self.GOOD)
+        (self.root / "demo.kv").write_text("<Label>:\n    font_size: sp(20)\n")
+        (self.root / "icon.png").write_bytes(b"png")
+        (self.root / "assets").mkdir()
+        (self.root / "assets" / "logo.png").write_bytes(b"png")
+        (self.root / "assets" / "levels.xyz").write_bytes(b"data")
+        (self.root / "bin").mkdir()
+        (self.root / "bin" / "old.apk").write_bytes(b"apk")
+        (self.root / "buildozer.spec").write_text("# the user's own spec, MUST NOT LEAK\n")
+        opts = exporter.options(self.root, {"name": "Space Game", "framework": "kivy", "entry": "main.py",
+                                            "orientation": "landscape", "permissions": ["camera", "storage"]})
+        z = zipfile.ZipFile(exporter.build_zip(self.out, **opts))
+        names = z.namelist()
+        for want in ("space-game/main.py", "space-game/demo.kv", "space-game/assets/logo.png", "space-game/buildozer.spec",
+                     "space-game/.github/workflows/build-apk.yml", "space-game/.gitignore", "space-game/README.md"):
+            self.assertIn(want, names)
+        self.assertFalse(any("old.apk" in n for n in names))
+        spec_text = z.read("space-game/buildozer.spec").decode()
+        self.assertNotIn("MUST NOT LEAK", spec_text)
+        cp = configparser.RawConfigParser()
+        cp.optionxform = str
+        cp.read_string(spec_text)
+        app = cp["app"]
+        self.assertEqual((app["title"], app["package.name"], app["orientation"]), ("Space Game", "spacegame", "landscape"))
+        self.assertEqual(app["requirements"], "python3,kivy")
+        for ext in ("kv", "png", "xyz", "py"):
+            self.assertIn(ext, app["source.include_exts"].split(","))  # a custom extension would otherwise be dropped from the APK
+        self.assertEqual(app["icon.filename"], "%(source.dir)s/icon.png")
+        perms = app["android.permissions"]
+        for p in ("android.permission.INTERNET", "android.permission.CAMERA", "android.permission.MANAGE_EXTERNAL_STORAGE"):
+            self.assertIn(p, perms)
+        self.assertNotIn("RECORD_AUDIO", perms)
+        wf = z.read("space-game/.github/workflows/build-apk.yml").decode()
+        self.assertIn("buildozer android debug", wf)
+        self.assertIn("bin/*.apk", wf)
+
+    def test_entry_other_than_main_gets_a_wrapper_but_not_when_main_exists(self):
+        import zipfile
+        from pyforge import exporter
+        (self.root / "game.py").write_text(self.GOOD)
+        opts = exporter.options(self.root, {"name": "G", "framework": "kivy", "entry": "game.py"})
+        z = zipfile.ZipFile(exporter.build_zip(self.out, **opts))
+        wrapper = z.read("g/main.py").decode()
+        compile(wrapper, "main.py", "exec")
+        self.assertIn("runpy.run_path('game.py'", wrapper)
+        self.assertIn("g/game.py", z.namelist())
+        (self.root / "main.py").write_text("x = 1\n")
+        with self.assertRaises(ValueError) as cm:
+            exporter.options(self.root, {"framework": "kivy", "entry": "game.py"})
+        self.assertIn("already has one", str(cm.exception))
+
+    def test_syntax_errors_block_the_export_but_warnings_do_not(self):
+        from pyforge import exporter
+        (self.root / "main.py").write_text("x = 1\n")  # no App class: only a warning
+        exporter.options(self.root, {"framework": "kivy", "entry": "main.py"})
+        (self.root / "main.py").write_text("def broken(:\n")
+        with self.assertRaises(ValueError) as cm:
+            exporter.options(self.root, {"framework": "kivy", "entry": "main.py"})
+        self.assertIn("Fix this before exporting: main.py:1", str(cm.exception))
+        with self.assertRaises(ValueError):
+            exporter.options(self.root, {"framework": "kivy", "entry": "main.py", "orientation": "upside-down"})
+
+    def test_kivy_run_mode_checks_instead_of_running(self):
+        paths.set_home(tempfile.mkdtemp())
+        paths.set_root(None)
+        (paths.workspace() / "main.py").write_text(self.GOOD)
+        log = logbuf.LogBuffer()
+        r = runner_mod.Runner(log)
+        r.run("main.py", "kivy")
+        end = time.time() + 5
+        while time.time() < end and r.state["running"]:
+            time.sleep(0.02)
+        out = "\n".join(log.read()[1])
+        self.assertFalse(r.state["running"])
+        self.assertIn("cannot run inside PyForge", out)
+        self.assertIn("[ok]    App class: DemoApp", out)
+        self.assertIn("0 error(s), 0 warning(s)", out)
+        self.assertIn("Export to GitHub", out)
+        self.assertEqual(paths.update_settings({"mode": "kivy"})["mode"], "kivy")
+
+    def test_kivy_templates_pass_their_own_check(self):
+        from pyforge.templates import TEMPLATES
+        kivy = {k: v for k, v in TEMPLATES.items() if k.startswith("Kivy")}
+        self.assertGreaterEqual(len(kivy), 3)
+        for k, v in kivy.items():
+            d = Path(tempfile.mkdtemp())
+            (d / "main.py").write_text(v)
+            self.assertEqual([x for x in self.k.check_project(d) if x[0] != "ok"], [], k)
+
 if __name__ == "__main__":
     unittest.main()

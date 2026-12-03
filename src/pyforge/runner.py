@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import consoleio, paths, procs, visuals, webhooks
+from . import consoleio, kivyhost, kivytools, paths, procs, visuals, webhooks
 
 
 def _free_port():
@@ -19,7 +19,7 @@ def _free_port():
 
 
 class Runner:
-    BACKENDS = ("console", "flet", "toga", "web")
+    BACKENDS = ("console", "flet", "toga", "web", "kivy")
 
     def __init__(self, log, host=None):
         self.log = log
@@ -74,7 +74,7 @@ class Runner:
             self._prepare_paths(path)
             self._purge_user_modules()
             self.log.info(f"--- running {name} [{backend}] ---")
-            target = {"flet": self._run_flet, "toga": self._run_toga, "console": self._run_console, "web": self._run_web}[backend]
+            target = {"flet": self._run_flet, "toga": self._run_toga, "console": self._run_console, "web": self._run_web, "kivy": self._run_kivy}[backend]
             self._thread = threading.Thread(target=target, args=(path,), daemon=True, name="pyforge-run")
             self._thread.start()
 
@@ -92,6 +92,10 @@ class Runner:
         """
         was_running = self.state["running"]
         self._stopping = True  # run threads that die because of Stop must not report a failure
+        if self.state["backend"] == "kivy":  # the Kivy host Activity lives in its own process
+            n = kivyhost.stop()
+            if n:
+                self.log.info(f"--- stopped; {n} Kivy host process(es) killed ---")
         with self._lock:
             srv, th = self._server, self._thread
             self._server = None
@@ -282,6 +286,21 @@ class Runner:
             return api
         raise RuntimeError("This Flet version has no ASGI entry point PyForge knows about. "
                            "Install a different version from the Pip screen or update runner._flet_asgi().")
+
+    # --------------------------------------------------------------- kivy
+    def _run_kivy(self, path):
+        """Kivy needs python-for-android (SDL2), which PyForge's own runtime does not have, so there is
+        nothing to launch here. Check the project instead and point at the GitHub build."""
+        try:
+            self.log.info("Kivy apps cannot run inside PyForge: they need python-for-android. Checking the project instead:")
+            for line in kivytools.report(paths.root(), path.name if path.parent == paths.root() else "main.py"):
+                self.log.info(line)
+            self.log.info("Next: menu -> Export to GitHub -> Kivy app, push the zip, and run the Build APK action.")
+            # spike: start the second-process Activity (no Kivy in it yet) to prove it can be launched
+            for line in kivyhost.launch(path, paths.root()):
+                self.log.info(line)
+        finally:
+            self.state.update(running=False)
 
     # ---------------------------------------------------------------- web
     def _serve_wsgi(self, app):

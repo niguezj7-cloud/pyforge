@@ -1,0 +1,208 @@
+"""Desktop tests for the second-Activity spike (src/pyforge/kivyhost.py): the Android side is faked."""
+import os, re, sys, tempfile, tomllib, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "src" / "pyforge" / "compat"))
+os.environ.setdefault("PYFORGE_HOME", tempfile.mkdtemp())
+
+from pyforge import kivyhost, logbuf, runner as runner_mod  # noqa: E402
+
+
+class FakeIntent:
+    made = []
+
+    def __init__(self):
+        self.component = None
+        self.extras = {}
+        FakeIntent.made.append(self)
+
+    def setClassName(self, pkg, cls):
+        self.component = (pkg, cls)
+
+    def putExtra(self, key, value):
+        self.extras[key] = value
+
+
+class FakeFile:
+    def __init__(self, path):
+        self.path = path
+
+    def getAbsolutePath(self):
+        return str(self.path)
+
+
+class FakeActivity:
+    """Stands in for the MainActivity. `on_start(intent)` plays the part of the :kivy process."""
+
+    def __init__(self, files_dir, on_start=None, start_error=None):
+        self.files_dir, self.on_start, self.start_error = files_dir, on_start, start_error
+        self.started = []
+
+    def getFilesDir(self):
+        return FakeFile(self.files_dir)
+
+    def getPackageName(self):
+        return "dev.pyforge.pyforge"
+
+    def startActivity(self, intent):
+        if self.start_error:
+            raise self.start_error
+        self.started.append(intent)
+        if self.on_start:
+            self.on_start(intent)
+
+
+def reporting(files_dir, pid, process="dev.pyforge.pyforge:kivy"):
+    def write(intent):
+        (Path(files_dir) / kivyhost.STATUS_FILE).write_text(
+            f"process={process}\npid={pid}\nscript={intent.extras[kivyhost.EXTRA_SCRIPT]}\n")
+    return write
+
+
+def fake_jclass(name):
+    assert name == "android.content.Intent"
+    return FakeIntent
+
+
+class Launch(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        FakeIntent.made.clear()
+
+    def launch(self, act, **kw):
+        return kivyhost.launch("/p/main.py", "/p", get_activity=lambda: act, jclass=fake_jclass,
+                               sleep=lambda s: None, **kw)
+
+    def test_separate_process_is_reported(self):
+        act = FakeActivity(self.dir, reporting(self.dir, os.getpid() + 1))
+        lines = self.launch(act)
+        self.assertIn("running in process 'dev.pyforge.pyforge:kivy'", lines[0])
+        self.assertEqual(lines[1], "  separate process: OK")
+        intent = FakeIntent.made[0]
+        self.assertEqual(intent.component, ("dev.pyforge.pyforge", kivyhost.ACTIVITY_CLASS))
+        self.assertEqual(intent.extras, {kivyhost.EXTRA_SCRIPT: "/p/main.py", kivyhost.EXTRA_PROJECT: "/p"})
+
+    def test_same_process_is_flagged(self):
+        act = FakeActivity(self.dir, reporting(self.dir, os.getpid()))
+        lines = self.launch(act)
+        self.assertIn("WARNING: same process", lines[1])
+
+    def test_stale_status_file_is_not_mistaken_for_success(self):
+        (self.dir / kivyhost.STATUS_FILE).write_text("process=old\npid=1\n")
+        act = FakeActivity(self.dir)  # the Activity never reports in
+        lines = self.launch(act, wait=0.3)
+        self.assertIn("has not reported in", lines[0])
+        self.assertFalse((self.dir / kivyhost.STATUS_FILE).exists())
+
+    def test_start_failure_names_the_class(self):
+        act = FakeActivity(self.dir, start_error=RuntimeError("ActivityNotFoundException"))
+        lines = self.launch(act)
+        self.assertIn("could not start (RuntimeError: ActivityNotFoundException)", lines[0])
+        self.assertIn(kivyhost.ACTIVITY_CLASS, lines[1])
+
+    def test_skipped_without_android(self):
+        def no_activity():
+            raise RuntimeError("No Android activity available")
+        lines = kivyhost.launch("m.py", "/p", get_activity=no_activity, jclass=fake_jclass)
+        self.assertEqual(lines, ["second Activity: skipped (not running on Android)"])
+
+    def test_desktop_default_does_not_raise(self):
+        self.assertTrue(kivyhost.launch("m.py", "/p")[0].startswith("second Activity:"))
+
+
+class FakeInfo:
+    def __init__(self, name, pid):
+        self.processName, self.pid = name, pid
+
+
+class FakeManager:
+    def __init__(self, procs):
+        self.procs = procs
+
+    def getRunningAppProcesses(self):
+        return self.procs
+
+
+class Stop(unittest.TestCase):
+    def run_stop(self, procs):
+        killed = []
+
+        class Proc:
+            @staticmethod
+            def killProcess(pid):
+                killed.append(pid)
+
+        class Act:
+            def getSystemService(self, name):
+                assert name == "activity"
+                return FakeManager(procs)
+
+        jc = lambda name: Proc if name == "android.os.Process" else object  # noqa: E731
+        n = kivyhost.stop(get_activity=lambda: Act(), jclass=jc, cast=lambda cls, obj: obj)
+        return n, killed
+
+    def test_kills_only_the_kivy_process(self):
+        n, killed = self.run_stop([FakeInfo("dev.pyforge.pyforge", 10), FakeInfo("dev.pyforge.pyforge:kivy", 11)])
+        self.assertEqual((n, killed), (1, [11]))
+
+    def test_nothing_running(self):
+        self.assertEqual(self.run_stop(None), (0, []))
+        self.assertEqual(self.run_stop([FakeInfo("dev.pyforge.pyforge", 10)]), (0, []))
+
+    def test_safe_without_android(self):
+        self.assertEqual(kivyhost.stop(), 0)
+
+    def test_runner_stop_kills_the_host_only_in_kivy_mode(self):
+        calls = []
+        real = kivyhost.stop
+        kivyhost.stop = lambda **kw: calls.append(1) or 1
+        try:
+            log = logbuf.LogBuffer()
+            r = runner_mod.Runner(log)
+            r.state["backend"] = "flet"
+            r.stop()
+            self.assertEqual(calls, [])
+            r.state["backend"] = "kivy"
+            r.stop()
+            self.assertEqual(calls, [1])
+            self.assertIn("1 Kivy host process(es) killed", "\n".join(log.read()[1]))
+        finally:
+            kivyhost.stop = real
+
+
+class StatusFile(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(kivyhost.parse_status("process=a:kivy\npid=7\njunk\n=x\nscript=/a=b.py\n"),
+                         {"process": "a:kivy", "pid": "7", "script": "/a=b.py"})
+
+
+class StaysInSync(unittest.TestCase):
+    """The Java class, the manifest entry and the workflow must agree with kivyhost.py."""
+    java = (ROOT / "android_extra/java/dev/pyforge/kivyhost/KivyActivity.java").read_text()
+
+    def const(self, name):
+        return re.search(rf'{name}\s*=\s*"([^"]+)"', self.java).group(1)
+
+    def test_java_constants_match_python(self):
+        self.assertEqual(self.const("EXTRA_SCRIPT"), kivyhost.EXTRA_SCRIPT)
+        self.assertEqual(self.const("EXTRA_PROJECT"), kivyhost.EXTRA_PROJECT)
+        self.assertEqual(self.const("STATUS_FILE"), kivyhost.STATUS_FILE)
+        self.assertIn("package dev.pyforge.kivyhost;", self.java)
+        self.assertIn("class KivyActivity extends Activity", self.java)
+
+    def test_manifest_entry_matches(self):
+        cfg = tomllib.loads((ROOT / "pyproject.toml").read_text())
+        xml = cfg["tool"]["briefcase"]["app"]["pyforge"]["android"]["android_manifest_application_extra_content"]
+        self.assertIn(f'android:name="{kivyhost.ACTIVITY_CLASS}"', xml)
+        self.assertIn(f'android:process="{kivyhost.PROCESS_SUFFIX}"', xml)
+
+    def test_workflow_copies_the_java_sources_between_create_and_build(self):
+        wf = (ROOT / ".github/workflows/build.yml").read_text()
+        create, copy, build = (wf.index(s) for s in ("briefcase create android", "cp -r android_extra/java", "briefcase build android"))
+        self.assertTrue(create < copy < build)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,7 +13,33 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - run: pip install briefcase
+      - name: Generate the Android project
+        run: briefcase create android --no-input
+      # Briefcase has no hook for extra Java sources, so copy them into the generated project
+      # between `create` and `build` (the manifest entry comes from pyproject.toml).
+      - name: Add the second-process Activity (Kivy host spike)
+        run: |
+          set -e
+          manifest=$(find build -path '*/src/main/AndroidManifest.xml' | head -n 1)
+          test -n "$manifest" || { echo "generated AndroidManifest.xml not found"; exit 1; }
+          main_dir=$(dirname "$manifest")
+          mkdir -p "$main_dir/java"
+          cp -r android_extra/java/. "$main_dir/java/"
+          echo "Java sources now in $main_dir/java:"
+          find "$main_dir/java" -name '*.java'
+      - run: briefcase build android --no-input
       - run: briefcase package android -p debug-apk --no-input
+      - name: Check the Activity is in the APK
+        run: |
+          set -e
+          apk=$(ls dist/*.apk | head -n 1)
+          mkdir -p /tmp/dex
+          unzip -o -q "$apk" 'classes*.dex' -d /tmp/dex
+          grep -a -l 'Ldev/pyforge/kivyhost/KivyActivity;' /tmp/dex/classes*.dex
+          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | tail -n 1 || true)
+          if [ -n "$aapt2" ]; then
+            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -B1 -A8 'kivyhost' || true
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: pyforge-debug-apk
