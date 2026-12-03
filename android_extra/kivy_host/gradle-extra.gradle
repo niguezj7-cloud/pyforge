@@ -1,0 +1,19 @@
+
+// Added by .github/workflows/build-kivy.yml to the generated app/build.gradle (Kivy runtime next to Chaquopy)
+android {
+    // assets/_python_bundle starts with '_', which AAPT ignores by default
+    androidResources {
+        ignoreAssetsPattern = 'kivyforge-dont-ignore-anything'
+    }
+    packaging {
+        jniLibs {
+            // Kivy's extension modules are loaded by path from nativeLibraryDir, so they must be extracted
+            useLegacyPackaging = true
+            // both runtimes may ship the same C++ runtime
+            pickFirsts += ['**/libc++_shared.so']
+        }
+    }
+}
+dependencies {
+    implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
+}

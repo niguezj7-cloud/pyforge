@@ -1,0 +1,96 @@
+# PyForge with the Kivy runtime in its second process (:kivy). Run by hand.
+#  1. kivy-host: kivyforge builds the tiny host app in android_extra/kivy_host_app (Python 3.14, Kivy 2.3.1,
+#     SDL2) and we keep the pieces PyForge needs: Java sources, native libraries, the _python_bundle assets.
+#  2. pyforge: the normal Briefcase build, with those pieces grafted into the generated Gradle project
+#     between `create` and `build`, and the real KivyActivity (extends kivyforge's PythonActivity) replacing
+#     the spike Activity of the same name.
+name: Build APK with Kivy
+on: workflow_dispatch
+jobs:
+  kivy-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Get kivyforge (pinned commit)
+        run: |
+          git clone https://github.com/ElliotGarbus/kivyforge kf
+          git -C kf checkout a2950b917ecf86272f0f63589f814f3c08cfe202
+          pip install "./kf[android]"
+      - name: Build the Kivy host app (debug, arm64 only)
+        working-directory: android_extra/kivy_host_app
+        run: |
+          kivyforge doctor -p android || true
+          kivyforge lock -p android
+          kivyforge build -p android --debug --abi arm64_v8a
+      - name: Collect the parts to graft
+        run: |
+          set -e
+          settings=$(find android_extra/kivy_host_app -name 'settings.gradle*' | head -n 1)
+          test -n "$settings" || { echo "generated Gradle project not found"; exit 1; }
+          gen=$(dirname "$settings")
+          act=$(find "$gen" -path '*org/kivy/android/PythonActivity.java' | head -n 1)
+          test -n "$act" || { echo "PythonActivity.java not found in $gen"; exit 1; }
+          apk=$(find "$gen" -path '*outputs/apk/debug*' -name '*.apk' | head -n 1)
+          test -n "$apk" || { echo "debug APK not found in $gen"; exit 1; }
+          mkdir -p parts
+          cp -r "${act%/org/kivy/android/PythonActivity.java}" parts/java
+          unzip -q -o "$apk" 'lib/arm64-v8a/*' 'assets/*' -d parts
+          if [ -d "$gen/app/libs" ]; then cp -r "$gen/app/libs" parts/libs; fi
+          echo "Parts:"; find parts -maxdepth 3 | head -60
+          du -sh parts/*
+      - uses: actions/upload-artifact@v4
+        with: { name: kivy-host-parts, path: parts }
+
+  pyforge:
+    needs: kivy-host
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: pip install briefcase
+      - name: Generate the Android project
+        run: briefcase create android --no-input
+      - uses: actions/download-artifact@v4
+        with: { name: kivy-host-parts, path: kivy-host }
+      - name: Graft the Kivy runtime into the generated project
+        run: |
+          set -e
+          manifest=$(find build -path '*/src/main/AndroidManifest.xml' | head -n 1)
+          test -n "$manifest" || { echo "generated AndroidManifest.xml not found"; exit 1; }
+          main_dir=$(dirname "$manifest")
+          app_dir=$(dirname "$(dirname "$main_dir")")
+          test -f "$app_dir/build.gradle" || { echo "app/build.gradle not found in $app_dir"; exit 1; }
+          mkdir -p "$main_dir/java" "$main_dir/jniLibs/arm64-v8a" "$main_dir/assets"
+          # Java: the spike first, then kivyforge's (SDL glue, PythonActivity), then the real KivyActivity over the spike
+          cp -r android_extra/java/. "$main_dir/java/"
+          cp -r kivy-host/java/. "$main_dir/java/"
+          cp -r android_extra/kivy_host/java/. "$main_dir/java/"
+          cp kivy-host/lib/arm64-v8a/*.so "$main_dir/jniLibs/arm64-v8a/"
+          cp -r kivy-host/assets/. "$main_dir/assets/"
+          if [ -d kivy-host/libs ]; then mkdir -p "$app_dir/libs"; cp -r kivy-host/libs/. "$app_dir/libs/"; fi
+          cat android_extra/kivy_host/gradle-extra.gradle >> "$app_dir/build.gradle"
+          echo "Grafted into $main_dir:"; ls "$main_dir/jniLibs/arm64-v8a" | head -40; ls "$main_dir/assets"
+      - run: briefcase build android --no-input
+      - run: briefcase package android -p debug-apk --no-input
+      - name: Check the Kivy pieces are in the APK
+        run: |
+          set -e
+          apk=$(ls dist/*.apk | head -n 1)
+          ls -l "$apk"
+          unzip -l "$apk" | grep -E 'lib/arm64-v8a/(libmain|libpython3\.14|libSDL2)\.so'
+          unzip -l "$apk" | grep -E 'assets/_python_bundle/VERSION'
+          mkdir -p /tmp/dex
+          unzip -o -q "$apk" 'classes*.dex' -d /tmp/dex
+          grep -a -l 'Lorg/kivy/android/PythonActivity;' /tmp/dex/classes*.dex
+          grep -a -l 'Ldev/pyforge/kivyhost/KivyActivity;' /tmp/dex/classes*.dex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pyforge-kivy-debug-apk
+          path: dist/*.apk

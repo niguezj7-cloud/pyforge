@@ -47,7 +47,16 @@ Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Termin
   `android:process=":kivy"`, and the Terminal reports which process it ended up in (a different pid means it works).
   It runs no Python or Kivy yet. Its Java source is in `android_extra/java/`; Briefcase has no hook for extra Java, so
   `.github/workflows/build.yml` copies it into the generated Gradle project between `briefcase create` and `briefcase build`,
-  then checks the class is in the APK. Stop kills the `:kivy` process. Plan: this Activity will load a second Python runtime
+  then checks the class is in the APK. Stop kills the `:kivy` process.
+
+  **Kivy runtime in the second process (experimental).** The *Build APK with Kivy* workflow (run by hand) builds
+  `android_extra/kivy_host_app` with kivyforge (Python 3.14, Kivy 2.3.1, SDL2) and grafts its Java sources, native
+  libraries and `_python_bundle` assets into the generated Gradle project. The real `KivyActivity` then replaces the
+  spike: it extends kivyforge's `PythonActivity`, passes the script path in `PYFORGE_SCRIPT`, and
+  `pyforge_kivy_entry.py` runs it as `__main__`, mirroring stdout/stderr to a log file that Run tails into the
+  Terminal until the process ends (Stop kills it). The first launch unpacks the Python bundle and is slow.
+  Limits for now: the Kivy process has its own Python 3.14, so packages installed from the Pip screen (Chaquopy
+  3.12 wheels) are not on its path; only the project folder and what the host app bundles (Kivy, pyjnius) are. Plan: this Activity will load a second Python runtime
   with SDL2 and Kivy (see the Kivy plan); this step only proves the Activity can be launched.
 - **Web mode (Flask / Django)**: set the run mode to *Web* (tap the editor subtitle, or Settings). `app.run()` in a Flask
   script is intercepted and the app is served by PyForge on a free local port and shown in **Preview** (with an address
@@ -117,6 +126,9 @@ they can't render in the WebView. Browser-style permissions don't reach Android 
 6. The second-process Activity: that it launches, that the Terminal reports a different pid, and that the Gradle step
    finds the generated project (the workflow looks for `src/main/AndroidManifest.xml` under `build/`).
 7. Whether a second Python runtime's native libraries can share the APK with Chaquopy's (duplicate file names).
+8. The grafted Kivy build: that the Gradle snippet is accepted by this Briefcase's Android Gradle Plugin
+   (`androidResources`/`packaging` are the AGP 8+ names), that the host app builds with kivyforge's pre-release,
+   and that a Kivy script opens and prints to the Terminal.
    Settle this with the **Probe native libs** workflow (Actions -> run by hand). It builds this APK and kivyforge's
    hello-android example (Python 3.14, Kivy 2.3.1), then `tools/compare_native_libs.py` lists any `lib/<abi>/*.so`
    that both ship under the same name with different contents. Chaquopy here is Python 3.12, so the two `libpython`

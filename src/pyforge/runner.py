@@ -292,13 +292,20 @@ class Runner:
         """Kivy needs python-for-android (SDL2), which PyForge's own runtime does not have, so there is
         nothing to launch here. Check the project instead and point at the GitHub build."""
         try:
-            self.log.info("Kivy apps cannot run inside PyForge: they need python-for-android. Checking the project instead:")
+            self.log.info("Kivy apps cannot run inside PyForge's own runtime (Chaquopy): they need SDL. Checking the project first:")
             for line in kivytools.report(paths.root(), path.name if path.parent == paths.root() else "main.py"):
                 self.log.info(line)
             self.log.info("Next: menu -> Export to GitHub -> Kivy app, push the zip, and run the Build APK action.")
-            # spike: start the second-process Activity (no Kivy in it yet) to prove it can be launched
-            for line in kivyhost.launch(path, paths.root()):
+            # start the second-process Activity; with the Kivy runtime grafted in (build-kivy.yml) it runs the
+            # script, and its output comes back through a log file until the process ends or Stop kills it
+            started, lines, files_dir = kivyhost.launch_result(path, paths.root())
+            for line in lines:
                 self.log.info(line)
+            if started:
+                kivyhost.follow_log(files_dir, self.log.info,
+                                    lambda: kivyhost.is_running() and not self._stopping)
+                if not self._stopping:
+                    self.log.info("--- Kivy process ended ---")
         finally:
             self.state.update(running=False)
 

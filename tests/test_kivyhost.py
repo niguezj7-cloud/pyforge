@@ -206,3 +206,61 @@ class StaysInSync(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FollowLog(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.log = self.dir / kivyhost.LOG_FILE
+
+    def test_emits_lines_as_they_are_written_then_drains_at_the_end(self):
+        got, ticks = [], iter(range(10))
+        steps = [lambda: self.log.write_text("one\ntw"),            # partial line stays pending
+                 lambda: self.log.write_text("one\ntwo\r\nthree"),  # last line has no newline yet
+                 lambda: None]
+
+        def alive():
+            n = next(ticks)
+            if n < len(steps):
+                steps[n]()
+            return n < len(steps)
+
+        kivyhost.follow_log(self.dir, got.append, alive, sleep=lambda s: None)
+        self.assertEqual(got, ["one", "two", "three"])
+
+    def test_missing_log_is_not_an_error(self):
+        got = []
+        calls = iter([True, False])
+        kivyhost.follow_log(self.dir, got.append, lambda: next(calls), sleep=lambda s: None)
+        self.assertEqual(got, [])
+
+
+class IsRunning(unittest.TestCase):
+    def check(self, procs):
+        class Act:
+            def getSystemService(self, name):
+                return FakeManager(procs)
+        return kivyhost.is_running(get_activity=lambda: Act(), jclass=lambda n: object, cast=lambda c, o: o)
+
+    def test_true_only_with_a_kivy_process(self):
+        self.assertTrue(self.check([FakeInfo("dev.pyforge.pyforge", 1), FakeInfo("dev.pyforge.pyforge:kivy", 2)]))
+        self.assertFalse(self.check([FakeInfo("dev.pyforge.pyforge", 1)]))
+        self.assertFalse(self.check(None))
+
+    def test_false_without_android(self):
+        self.assertFalse(kivyhost.is_running())
+
+
+class LaunchResult(unittest.TestCase):
+    def test_returns_started_flag_and_files_dir_and_clears_the_old_log(self):
+        d = Path(tempfile.mkdtemp())
+        (d / kivyhost.LOG_FILE).write_text("old run\n")
+        act = FakeActivity(d, reporting(d, os.getpid() + 1))
+        ok, lines, files = kivyhost.launch_result("/p/m.py", "/p", get_activity=lambda: act,
+                                                   jclass=fake_jclass, sleep=lambda s: None)
+        self.assertTrue(ok)
+        self.assertEqual(files, d)
+        self.assertFalse((d / kivyhost.LOG_FILE).exists())
+        silent = FakeActivity(d)
+        self.assertFalse(kivyhost.launch_result("m", "/p", get_activity=lambda: silent, jclass=fake_jclass,
+                                                wait=0.2, sleep=lambda s: None)[0])
