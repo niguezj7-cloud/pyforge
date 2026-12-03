@@ -1,0 +1,2 @@
+# Packages for the Build wheels workflow, one per line (e.g. materialyoucolor, pillow>=11).
+# PyForge's Pip -> WANTED tab lists the packages it could not find: paste them here, or into the workflow's input.

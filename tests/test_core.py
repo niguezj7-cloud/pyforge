@@ -42,6 +42,12 @@ class PkgMgr(unittest.TestCase):
         self.assertTrue((paths.site_dir() / "beta" / "__init__.py").exists())
         self.assertEqual([p["name"] for p in pkgmgr.list_installed() if p["requested"]], ["alpha"])
 
+    def test_kivy_dependency_is_left_to_the_kivy_runtime(self):
+        make_wheel(self.tmp / "md.whl", "kivymd", "2.0.0", {"kivymd/__init__.py": ""}, ["kivy>=2.3.0"])
+        self.wheels["kivymd"] = ("2.0.0", self.tmp / "md.whl")
+        done = pkgmgr.install(["kivymd"], self.log)  # _pick has no 'kivy' entry: it would KeyError if asked
+        self.assertEqual(done, ["kivymd 2.0.0"])
+
     def test_uninstall_keeps_files_shared_with_other_packages(self):
         pkgmgr.install(["alpha"], self.log)
         pkgmgr.uninstall("alpha", self.log)

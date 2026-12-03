@@ -158,7 +158,7 @@ def list_tree(limit=800, max_depth=6):
     return sorted(out, key=key)[:limit]
 
 
-SETTINGS_DEFAULTS = {"theme": "dark", "fontSize": 14, "mode": "console"}
+SETTINGS_DEFAULTS = {"theme": "dark", "fontSize": 14, "mode": "console", "wheelsIndex": ""}
 SETTINGS_CHOICES = {"theme": ("auto", "dark", "light"), "mode": ("console", "flet", "toga", "web", "kivy")}
 
 
@@ -179,6 +179,11 @@ def update_settings(changes):
     for k, v in changes.items():
         if k == "fontSize":
             cur[k] = max(10, min(24, int(v)))
+        elif k == "wheelsIndex":
+            v = str(v or "").strip()
+            if v and not v.lower().startswith(("http://", "https://")):
+                raise ValueError("the wheels index must be an http(s) address")
+            cur[k] = v
         elif k in SETTINGS_CHOICES:
             if v not in SETTINGS_CHOICES[k]:
                 raise ValueError(f"bad value for {k}")

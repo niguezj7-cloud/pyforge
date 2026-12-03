@@ -102,13 +102,15 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
 <section id="s-editor" class="on"><div class="ed"><pre id="ln" aria-hidden="true">1</pre><div class="code"><div id="cl"></div><pre id="hl"></pre><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div><div id="keys"></div></section>
 <section id="s-preview"><div id="prevbar" hidden><input id="prevpath" value="/" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"><button class="ib" id="prevgo"></button></div><div id="ph">Press Run. Flet and Flask/Django apps appear here; Toga apps take over the whole screen.</div><iframe id="fr" hidden></iframe></section>
 <section id="s-terminal"><pre id="term"></pre><div id="tinrow"><span id="ps">~ $</span><input id="tin" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="command or pip install …"><button class="ib" id="tgo"></button></div></section>
-<section id="s-pip"><div class="pipbar"><button data-pt="install" class="on">INSTALL</button><button data-pt="installed">INSTALLED</button></div>
+<section id="s-pip"><div class="pipbar"><button data-pt="install" class="on">INSTALL</button><button data-pt="installed">INSTALLED</button><button data-pt="wanted">WANTED</button></div>
   <div class="pad" id="pip-install">
     <div class="card"><h4>Install library</h4><div style="display:flex;gap:8px"><input id="pipname" placeholder="numpy  rich==13.7.1  requests" style="flex:1;min-width:0" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn fill" id="pipgo">Install</button></div>
-    <div class="tag" style="margin-top:8px">Several names separated by spaces. Pure-Python wheels from PyPI and Android wheels from the Chaquopy index.</div></div>
+    <div class="tag" style="margin-top:8px">Several names separated by spaces. Looked up in your wheels repo (Settings), then pure-Python wheels on PyPI, then the Chaquopy index. Anything not found goes on the WANTED list.</div></div>
     <div class="card"><h4>Quick install</h4><div id="quick"></div></div>
     <div class="card"><h4>Output</h4><pre id="pipout">—</pre></div></div>
-  <div class="pad" id="pip-installed" hidden><div class="card"><h4>Installed libraries</h4><div id="inst-list"></div></div><div class="card"><h4>Bundled with PyForge</h4><div id="bun-list"></div></div></div></section>
+  <div class="pad" id="pip-installed" hidden><div class="card"><h4>Installed libraries</h4><div id="inst-list"></div></div><div class="card"><h4>Bundled with PyForge</h4><div id="bun-list"></div></div></div>
+  <div class="pad" id="pip-wanted" hidden><div class="card"><h4>Wanted packages</h4><div id="want-list"></div><div class="tag" style="margin-top:8px">Packages no source had. Run the <b>Build wheels</b> workflow on GitHub with this list; once it has published them to your wheels repo, installing them here works.</div></div>
+    <div class="card"><h4>List to build</h4><textarea id="want-text" readonly rows="5" style="width:100%;box-sizing:border-box;background:var(--term);color:var(--termfg);border:0;border-radius:6px;padding:8px;font:12px/1.4 ui-monospace,monospace"></textarea><div style="display:flex;gap:8px;margin-top:8px"><button class="btn fill" id="want-copy">Copy</button><button class="btn" id="want-clear" style="border:1px solid var(--line)">Clear list</button></div></div></div></section>
 <section id="s-output"><div class="pad"><div id="vgrid"></div><div class="empty" id="vempty">Nothing here yet.<br><br>Plots from <b>plt.show()</b>, windows from <b>cv2.imshow()</b> and <b>Image.show()</b> appear here while a script runs.<br><br>Image files in Files open here too.</div></div></section>
 <section id="s-files"><div class="chips"><button class="chip" id="projchip"></button><button class="chip" id="modechip"></button></div>
   <div id="tree"></div><div id="filefoot"><button class="btn" id="open">Open file…</button><button class="btn" id="openDir">Open folder…</button></div></section>
@@ -123,6 +125,7 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
   <div class="tag" id="exp-msg" style="margin-top:8px">Saves a zip with your project, build config and a GitHub Actions workflow that builds the APK.</div></div></div></section>
 <section id="s-settings"><div class="pad"><div class="card"><h4>Theme</h4><div class="seg" id="set-theme"><button data-v="auto">Auto</button><button data-v="dark">Dark</button><button data-v="light">Light</button></div></div>
   <div class="card"><h4>Editor font size</h4><div style="display:flex;align-items:center;gap:16px"><button class="btn" id="fs-" style="border:1px solid var(--line)">A−</button><b id="fsv">14</b><button class="btn" id="fs+" style="border:1px solid var(--line)">A+</button></div></div>
+  <div class="card"><h4>Wheels index</h4><input id="set-wheels" placeholder="https://USER.github.io/REPO/simple/" style="width:100%;box-sizing:border-box" autocapitalize="off" autocorrect="off" spellcheck="false"><div class="tag" style="margin-top:8px">Your own wheel repo, built by the <b>Build wheels</b> workflow. Pip looks here first. Leave empty to skip.</div></div>
   <div class="card"><h4>Run mode</h4><div class="seg" id="set-mode"><button data-v="console">Python</button><button data-v="flet">Flet</button><button data-v="toga">Toga</button><button data-v="web">Web</button><button data-v="kivy">Kivy</button></div>
   <div class="tag" style="margin-top:8px"><b>Python</b>: plain scripts, output and input() in the Terminal. <b>Flet</b>: apps shown in Preview. <b>Toga</b>: scripts with build(app), shown full screen. <b>Web</b>: Flask or Django apps shown in Preview (<b>app.run()</b> or <b>manage.py</b>). <b>Kivy</b>: Run checks the project, then opens the app full screen in a second process (needs the Kivy build of PyForge; Back returns here).</div></div></div></section>
 </main>
@@ -180,7 +183,7 @@ let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add
 function applySettings(){const dark=settings.theme==='dark'||(settings.theme==='auto'&&mq.matches);document.documentElement.dataset.theme=dark?'dark':'light';
  document.documentElement.style.setProperty('--fs',settings.fontSize+'px');$('#fsv').textContent=settings.fontSize;
  $$('#set-theme button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.theme));$$('#set-mode button').forEach(b=>b.classList.toggle('on',b.dataset.v===settings.mode));
- renderBar();paint()}
+ if(document.activeElement!==$('#set-wheels'))$('#set-wheels').value=settings.wheelsIndex||'';renderBar();paint()}
 mq.addEventListener&&mq.addEventListener('change',()=>{if(settings.theme==='auto')applySettings()});
 async function setSetting(k,v){try{settings=await post('settings',{[k]:v});applySettings()}catch(e){toast(e.message)}}
 $$('#set-theme button').forEach(b=>b.onclick=()=>setSetting('theme',b.dataset.v));$$('#set-mode button').forEach(b=>b.onclick=()=>setSetting('mode',b.dataset.v));
@@ -329,7 +332,7 @@ $('#vsave').onclick=async()=>{if(!viewing)return;try{let s=await post('visual/sa
 let pipTab='install',instNames=new Set();
 const QUICK=[['numpy','Arrays and math'],['pandas','Data analysis'],['matplotlib','Plots'],['pillow','Images'],['flask','Web apps (shown in Preview)'],['django','Web framework (shown in Preview)'],['opencv-python-headless','Computer vision'],['requests','HTTP client'],['httpx','Async HTTP client'],['beautifulsoup4','HTML parsing'],['pyyaml','YAML files'],['rich','Pretty console output'],['sympy','Symbolic math'],['scipy','Scientific computing'],['flet-map','Flet maps'],['flet-permission-handler','Flet permissions'],['flet-ads','Flet ads']];
 $$('.pipbar button').forEach(b=>b.onclick=()=>{pipTab=b.dataset.pt;pipRefresh()});
-async function pipRefresh(){$$('.pipbar button').forEach(b=>b.classList.toggle('on',b.dataset.pt===pipTab));$('#pip-install').hidden=pipTab!=='install';$('#pip-installed').hidden=pipTab!=='installed';
+async function pipRefresh(){$$('.pipbar button').forEach(b=>b.classList.toggle('on',b.dataset.pt===pipTab));$('#pip-install').hidden=pipTab!=='install';$('#pip-installed').hidden=pipTab!=='installed';$('#pip-wanted').hidden=pipTab!=='wanted';
  try{const d=await api('packages');instNames=new Set(d.installed.map(p=>p.name.toLowerCase().replace(/[-_.]+/g,'-')));
   $('#quick').innerHTML=QUICK.map(([n,t])=>`<div class="row"><div class="nm">${n}<div class="tag">${t}</div></div>${instNames.has(n)?'<span class="tag">installed</span>':`<button class="btn" data-q="${n}">Install</button>`}</div>`).join('');
   $$('[data-q]').forEach(b=>b.onclick=()=>pipInstall([b.dataset.q]));
@@ -337,9 +340,15 @@ async function pipRefresh(){$$('.pipbar button').forEach(b=>b.classList.toggle('
   $('#inst-list').innerHTML=d.installed.length?d.installed.map(p=>row(p,`<button class="ib sm" data-rm="${esc(p.name)}">${ic('trash')}</button>`)).join(''):'<div class="tag">Nothing installed yet.</div>';
   $('#bun-list').innerHTML=d.bundled.map(p=>row(p)).join('');
   $$('[data-rm]').forEach(b=>b.onclick=async()=>{if(await confirmBox('Uninstall '+b.dataset.rm+'?','','UNINSTALL')){await post('packages/remove',{name:b.dataset.rm});pipTab='install';pipRefresh()}})}catch(e){}
+ if(pipTab==='wanted')try{const w=await api('packages/wanted');
+  $('#want-list').innerHTML=w.items.length?w.items.map(e=>`<div class="row"><div class="nm">${esc(e.name)}<span class="tag"> ${esc(e.spec||'')}</span><div class="tag">${esc(e.why)} · asked ${e.count}x · ${esc(e.last)}</div></div><button class="ib sm" data-wrm="${esc(e.name)}">${ic('trash')}</button></div>`).join(''):'<div class="tag">Nothing wanted. Packages that can\'t be found are listed here.</div>';
+  $('#want-text').value=w.text;$$('[data-wrm]').forEach(b=>b.onclick=async()=>{await post('packages/wanted/remove',{name:b.dataset.wrm});pipRefresh()})}catch(e){}
  pipOut()}
 function pipOut(){if(screen==='pip')$('#pipout').textContent=strip(logLines.slice(-14).join('\n')+(partial?'\n'+partial:''))||'—'}
 async function pipInstall(specs){specs=specs.filter(Boolean);if(!specs.length)return;try{await post('packages/install',{specs});toast('Installing '+specs.join(', ')+'…');pipTab='install';pipRefresh()}catch(e){toast(e.message)}}
+$('#want-copy').onclick=async()=>{const t=$('#want-text');if(!t.value)return toast('The list is empty');try{await navigator.clipboard.writeText(t.value);toast('Copied')}catch(e){t.focus();t.select();toast('Select and copy the text')}};
+$('#want-clear').onclick=async()=>{if(await confirmBox('Clear the wanted list?','','CLEAR')){await post('packages/wanted/remove',{});pipRefresh()}};
+$('#set-wheels').onchange=e=>setSetting('wheelsIndex',e.target.value);
 $('#pipgo').onclick=()=>{const v=$('#pipname').value.split(/[\s,]+/);$('#pipname').value='';pipInstall(v)};
 $('#pipname').addEventListener('keydown',e=>{if(e.key==='Enter')$('#pipgo').click()});
 

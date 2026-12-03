@@ -81,6 +81,25 @@ Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Termin
 - **Permissions**: camera, microphone, notifications, media and storage are declared in
   `pyproject.toml`; allow them at runtime from *menu → Permissions*.
 
+## Packages that Chaquopy and PyPI don't have
+Pip looks for a package in this order: **your wheels repo** (Settings -> Wheels index), pure-Python wheels on **PyPI**, the
+**Chaquopy** index. If none has it, it goes on the **wanted list** (Pip -> WANTED, with who asked and how often). A dependency
+that can't be found doesn't stop the rest: everything else installs, and the install ends with the list of what is missing.
+`kivy` is never installed from Pip (it ships with the Kivy runtime).
+- **Build them:** run the **Build wheels** workflow (Actions, by hand). Leave *packages* empty to use `wanted.txt`, or paste the
+  list from the WANTED tab. It builds each package **for both Pythons**, in two parallel jobs, and publishes everything as a
+  PEP 503 index on the `gh-pages` branch:
+  - *kivy*: Python 3.14 / arm64 for the Kivy preview, with cibuildwheel's Android support (`tools/build_wheels.py`);
+  - *chaquopy*: Python 3.12 / arm64 for PyForge's own interpreter, with Chaquopy's `build-wheel.py`
+    (`tools/build_chaquopy_wheels.py`; the *chaquopy_target* input picks the 3.12 target it builds against).
+- **Use them:** one-time, enable Pages for `gh-pages`, then set Settings -> Wheels index to
+  `https://<owner>.github.io/<repo>/simple/`. Installing the package again finds it there; it leaves the wanted list.
+- **Both runtimes, one folder:** a compiled package gets its cp312 and its cp314 wheel unzipped together (the Python tag is in
+  each `.so` name, so they don't clash) and each interpreter imports its own. If the repo only has one of them, the package is
+  still installed and the missing build goes back on the wanted list (`==<version>`) so the next run builds it.
+- Limits: a package whose build needs other compiled packages (scipy needs numpy) needs those built first for the Chaquopy job
+  (see the docstring of `tools/build_chaquopy_wheels.py`); Rust/Fortran/system-library packages may need a recipe by hand.
+
 ## Export to GitHub
 *menu → Export to GitHub* writes a zip containing your active project, a `pyproject.toml`
 and `.github/workflows/build-apk.yml`. Pick the app name, framework (Flet: `flet build apk`; Toga:
@@ -123,6 +142,11 @@ they can't render in the WebView. Browser-style permissions don't reach Android 
    that both ship under the same name with different contents. Chaquopy here is Python 3.12, so the two `libpython`
    files should not clash; the check covers everything else.
 
+
+9. The **Build wheels** workflow: the *chaquopy* job (Chaquopy's `build-wheel.py` with a generated minimal recipe, and that the
+   `chaquopy_target` default fits your Chaquopy), then cibuildwheel's Android support with `CIBW_BUILD=cp314-android_arm64_v8a` on ubuntu-latest, that
+   `pip download --no-binary` gets the sdist, and that the gh-pages push and Pages index work. Then that a built wheel
+   (try `materialyoucolor`, then `kivymd`) installs from the Pip screen and imports in the Kivy preview.
 
 ## Tests
 `python -m unittest discover -s tests -v` (desktop, no Android needed).

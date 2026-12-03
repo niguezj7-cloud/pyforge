@@ -1,0 +1,102 @@
+# Builds Android wheels for packages PyForge could not find (Pip -> WANTED), for BOTH Pythons it runs:
+#   kivy:     Python 3.14 / arm64, the Kivy preview's interpreter (cibuildwheel's Android support)
+#   chaquopy: Python 3.12 / arm64, PyForge's own interpreter (Chaquopy's build-wheel.py)
+# and publishes them as one PEP 503 index on GitHub Pages (branch gh-pages). Run by hand. Then set PyForge ->
+# Settings -> Wheels index to   https://<owner>.github.io/<repo>/simple/
+# One-time: Settings -> Pages -> Source: "Deploy from a branch", branch gh-pages (created by the first run).
+# Extension modules carry their Python tag in the file name, so both builds unzip into the same folder.
+# Pure-Python packages need no building (PyForge takes them from PyPI).
+name: Build wheels
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Requirements, one per line (empty = use wanted.txt from the repo)"
+        required: false
+        default: ""
+      chaquopy_target:
+        description: "Chaquopy Python 3.12 target version to build against (see repo1.maven.org/maven2/com/chaquo/python/target/)"
+        required: false
+        default: "3.12.15-0"
+permissions:
+  contents: write
+jobs:
+  kivy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.14" }
+      - name: Requirements
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          if [ -n "$(printf '%s' "$PACKAGES" | tr -d '[:space:]')" ]; then printf '%s\n' "$PACKAGES" > req.txt; else cp wanted.txt req.txt; fi
+          echo "Building:"; cat req.txt
+      - run: pip install "cibuildwheel>=3.2"
+      - name: Build (Python 3.14, Kivy preview)
+        run: python tools/build_wheels.py req.txt wheelhouse
+      - uses: actions/upload-artifact@v4
+        with: { name: wheels-kivy, path: wheelhouse/*.whl }
+
+  chaquopy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Requirements
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          if [ -n "$(printf '%s' "$PACKAGES" | tr -d '[:space:]')" ]; then printf '%s\n' "$PACKAGES" > req.txt; else cp wanted.txt req.txt; fi
+          echo "Building:"; cat req.txt
+      - name: Get Chaquopy's build tool and the Python 3.12 target
+        env:
+          TARGET: ${{ inputs.chaquopy_target }}
+        run: |
+          set -e
+          sudo apt-get update && sudo apt-get install -y patch patchelf
+          git clone --depth 1 https://github.com/chaquo/chaquopy chaquopy
+          pip install -r chaquopy/server/pypi/requirements.txt packaging
+          cd chaquopy
+          bash target/download-target.sh "$TARGET"
+      - name: Build (Python 3.12, PyForge's own)
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          python tools/build_chaquopy_wheels.py req.txt wheelhouse chaquopy
+      - uses: actions/upload-artifact@v4
+        with: { name: wheels-chaquopy, path: wheelhouse/*.whl }
+
+  publish:
+    needs: [kivy, chaquopy]
+    if: ${{ !cancelled() && (needs.kivy.result == 'success' || needs.chaquopy.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "wheels-*", merge-multiple: true, path: wheelhouse }
+      - name: Publish to the gh-pages index
+        run: |
+          set -e
+          ls -l wheelhouse
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages
+            git worktree add -B gh-pages pages origin/gh-pages
+          else
+            git worktree add --orphan -b gh-pages pages
+          fi
+          mkdir -p pages/wheels
+          cp wheelhouse/*.whl pages/wheels/
+          python tools/make_index.py pages
+          touch pages/.nojekyll
+          cd pages
+          git add -A
+          git diff --cached --quiet && { echo "nothing new to publish"; exit 0; }
+          git commit -m "Add wheels"
+          git push origin gh-pages
+          echo "Index: https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/simple/"

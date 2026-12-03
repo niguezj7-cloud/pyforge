@@ -278,6 +278,12 @@ def make_handler(runner, log, token):
                 bundled = [{"name": n, "version": _version(n)} for n in BUNDLED if _version(n)]
                 bundled.append({"name": "pyjnius", "version": "compat layer over Chaquopy"})
                 return self._send(200, {"installed": pkgmgr.list_installed(), "bundled": bundled})
+            if route == "packages/wanted" and method == "GET":
+                return self._send(200, {"items": pkgmgr.wanted_list(), "text": pkgmgr.wanted_text(),
+                                        "index": pkgmgr.wheels_index()})
+            if route == "packages/wanted/remove" and method == "POST":
+                name = self._json().get("name")
+                return self._send(200, {"removed": pkgmgr.wanted_remove(name if isinstance(name, str) else None)})
             if route == "packages/install" and method == "POST":
                 specs = [s for s in self._json().get("specs", []) if isinstance(s, str)]
                 self._background(lambda: pkgmgr.install(specs, log), "install")
