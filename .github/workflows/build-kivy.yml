@@ -29,13 +29,14 @@ jobs:
       - name: Collect the parts to graft
         run: |
           set -e
-          settings=$(find android_extra/kivy_host_app -name 'settings.gradle*' | head -n 1)
-          test -n "$settings" || { echo "generated Gradle project not found"; exit 1; }
-          gen=$(dirname "$settings")
-          act=$(find "$gen" -path '*org/kivy/android/PythonActivity.java' | head -n 1)
-          test -n "$act" || { echo "PythonActivity.java not found in $gen"; exit 1; }
-          apk=$(find "$gen" -path '*outputs/apk/debug*' -name '*.apk' | head -n 1)
-          test -n "$apk" || { echo "debug APK not found in $gen"; exit 1; }
+          # The generated project is the folder above app/build/outputs/apk/debug (not the first settings.gradle
+          # found: the python.org runtime under python-runtime/ ships its own Android testbed project).
+          apk=$(find android_extra/kivy_host_app -path '*/app/build/outputs/apk/debug/*.apk' | head -n 1)
+          test -n "$apk" || { echo "debug APK not found"; exit 1; }
+          gen=${apk%/app/build/outputs/apk/debug/*}
+          act="$gen/app/src/main/java/org/kivy/android/PythonActivity.java"
+          test -f "$act" || { echo "PythonActivity.java not found at $act"; exit 1; }
+          echo "Generated project: $gen"
           mkdir -p parts
           cp -r "${act%/org/kivy/android/PythonActivity.java}" parts/java
           unzip -q -o "$apk" 'lib/arm64-v8a/*' 'assets/*' -d parts

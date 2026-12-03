@@ -112,6 +112,11 @@ class StaysInSync(unittest.TestCase):
         self.assertTrue(create < graft < build)
         spike, kivy, real = (wf.index(s) for s in ("cp -r android_extra/java/.", "cp -r kivy-host/java/.", "cp -r android_extra/kivy_host/java/."))
         self.assertTrue(spike < kivy < real)  # the real KivyActivity is copied last, over the spike
+        # the generated project comes from the APK's location, never from the first settings.gradle (the
+        # python.org runtime's testbed has one too: that broke the first run)
+        self.assertNotIn("-name 'settings.gradle", wf)  # no search for settings.gradle
+        self.assertIn("gen=${apk%/app/build/outputs/apk/debug/*}", wf)
+        self.assertIn("$gen/app/src/main/java/org/kivy/android/PythonActivity.java", wf)
         self.assertIn("gradle-extra.gradle", wf)
         self.assertTrue((ROOT / "android_extra/kivy_host/gradle-extra.gradle").is_file())
 
