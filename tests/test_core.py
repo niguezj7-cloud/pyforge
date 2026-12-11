@@ -303,6 +303,7 @@ class FileNamesAndPerms(unittest.TestCase):
         cfg = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
         manifest = cfg["tool"]["briefcase"]["app"]["pyforge"]["android"]["android_manifest_extra_content"]
         declared = set(re.findall(r'uses-permission android:name="([^"]+)"', manifest))
+        declared.add("android.permission.ACCESS_NETWORK_STATE")  # added by the Briefcase template itself
         wanted = {p for g, _ in perms.GROUPS for sdk in (24, 28, 29, 30, 31, 33, 34) for p in perms.needed(g, sdk)}
         wanted |= {perms.P + n for n in perms.SPECIAL.values()}
         wanted |= {v for k, v in vars(ap.Permission).items() if k.isupper() and k != "INTERNET"}

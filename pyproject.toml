@@ -22,6 +22,10 @@ requires = ["flet", "flet-map", "flet-permission-handler", "flet-ads", "uvicorn"
 
 [tool.briefcase.app.pyforge.android]
 requires = ["toga-android>=0.4.8"]
+# The current Android template themes the app with Material 3 (colorOnPrimary etc.) but its default
+# dependency list is empty, so aapt fails with "style attribute 'attr/colorOnPrimary' not found".
+# Material also brings in appcompat and constraintlayout.
+build_gradle_dependencies = ["com.google.android.material:material:1.12.0"]
 # arm64 only keeps the APK small. Add "x86_64" to run in the emulator.
 android_abis = ["arm64-v8a"]
 # The IDE page and Flet previews are served from http://127.0.0.1 inside the WebView.
@@ -42,7 +46,6 @@ android_manifest_application_extra_content = """
 #   screen; PyForge shows up in those lists only because it declares the permission here.
 android_manifest_extra_content = """
 <!-- Normal (granted at install) -->
-<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
 <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
 <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
