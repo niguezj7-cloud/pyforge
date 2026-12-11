@@ -2,7 +2,8 @@
 
 A WebView <input type=file> does nothing inside Toga's WebView (no file-chooser hook), so
 this goes through the Storage Access Framework (ACTION_OPEN_DOCUMENT) instead. Toga-android
-forwards the activity result through ``app._impl.intent_result``. The picked files are
+returns the activity result via ``intent_result`` (older) or ``start_activity(on_complete=)``
+(current), see ``_activity_result``. The picked files are
 copied into the workspace, so they can be edited and run like any other file.
 """
 import asyncio
@@ -87,21 +88,48 @@ def _check_readable(folder):
                            "the Permissions screen (All files access), or use 'Copy to workspace'.")
 
 
+async def _activity_result(impl, intent):
+    """Start `intent` and wait for its result. Returns (resultCode, resultData).
+
+    toga-android has had two ways to do this: the awaitable ``intent_result(intent)`` (older
+    releases, returns a dict) and ``start_activity(intent, on_complete=cb)`` (current releases,
+    ``cb(result_code, data)``). Use whichever this build has."""
+    if hasattr(impl, "intent_result"):
+        result = await impl.intent_result(intent)
+        return result["resultCode"], result["resultData"]
+    if hasattr(impl, "start_activity"):
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+
+        def done(result_code, data=None, *_):
+            loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result((result_code, data)))
+
+        impl.start_activity(intent, on_complete=done)
+        return await fut
+    raise RuntimeError("This toga-android version cannot return activity results; update toga-android.")
+
+
+def _resolver(impl):
+    try:
+        return impl.native.getContentResolver()
+    except Exception:
+        import _pyforge_bridge
+        return _pyforge_bridge.get_activity().getContentResolver()
+
+
 async def _ask(app, action, multiple=False):
     from java import jclass
     impl = app._impl
-    if not hasattr(impl, "intent_result"):
-        raise RuntimeError("This toga-android version cannot return activity results; update toga-android.")
     Intent = jclass("android.content.Intent")
     intent = Intent(action)
     if action != Intent.ACTION_OPEN_DOCUMENT_TREE:
         intent.addCategory(Intent.CATEGORY_OPENABLE)
         intent.setType("*/*")
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
-    result = await impl.intent_result(intent)
-    if result["resultCode"] != RESULT_OK or result["resultData"] is None:
+    code, data = await _activity_result(impl, intent)
+    if code != RESULT_OK or data is None:
         return None  # cancelled
-    return result["resultData"], impl.native.getContentResolver()
+    return data, _resolver(impl)
 
 
 def _children(resolver, tree_uri, parent_id):
@@ -228,18 +256,16 @@ async def save_document(app, filename, src_path, mime="application/zip"):
     needed). Returns True when written, False when cancelled."""
     from java import jclass
     impl = app._impl
-    if not hasattr(impl, "intent_result"):
-        raise RuntimeError("This toga-android version cannot return activity results; update toga-android.")
     Intent = jclass("android.content.Intent")
     intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
     intent.addCategory(Intent.CATEGORY_OPENABLE)
     intent.setType(mime)
     intent.putExtra(Intent.EXTRA_TITLE, filename)
-    result = await impl.intent_result(intent)
-    if result["resultCode"] != RESULT_OK or result["resultData"] is None:
+    code, data = await _activity_result(impl, intent)
+    if code != RESULT_OK or data is None:
         return False
-    uri = result["resultData"].getData()
-    resolver = impl.native.getContentResolver()
+    uri = data.getData()
+    resolver = _resolver(impl)
 
     def work():
         out = resolver.openOutputStream(uri)

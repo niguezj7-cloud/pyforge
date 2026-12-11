@@ -67,6 +67,8 @@ Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Termin
   battery optimisation) open their Settings screen already pointed at PyForge. `android.permissions.request_permissions([...])`
   does both, and prints a warning in the Terminal if you ask for something the build does not declare. Menu -> Permissions lists
   every group. A new permission needs one line in `pyproject.toml` and a rebuild (a test checks the two stay in sync).
+  `READ_SMS` / `RECEIVE_SMS` are declared too, so Google Play Protect (in the markets where it is active) blocks tapping the APK
+  open from a browser or file manager: install with `adb install PyForge-*.apk` instead, or delete those two lines.
 - **Settings**: theme (Auto/Dark/Light), editor font size, default run mode.
 
 - **Stop (■)** ends the script and everything it started: the preview server, child processes, thread pools (shut down),

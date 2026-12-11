@@ -309,11 +309,31 @@ class FileNamesAndPerms(unittest.TestCase):
         wanted |= {v for k, v in vars(ap.Permission).items() if k.isupper() and k != "INTERNET"}
         wanted |= set(ap.SPECIAL)
         self.assertEqual(sorted(wanted - declared), [])
-        # Play Protect refuses to install sideloaded apps that declare these
-        blocked = {perms.P + "READ_SMS", perms.P + "RECEIVE_SMS", perms.P + "BIND_NOTIFICATION_LISTENER_SERVICE",
-                   perms.P + "BIND_ACCESSIBILITY_SERVICE"}
-        self.assertEqual(sorted(blocked & declared), [])
-        self.assertEqual(sorted(blocked & wanted), [])
+
+    def test_sms_group_includes_read_and_receive(self):
+        from pyforge import perms
+        self.assertEqual(sorted(perms.needed("sms", 34)),
+                         sorted(perms.P + n for n in ("SEND_SMS", "RECEIVE_SMS", "READ_SMS")))
+
+    def test_activity_result_supports_old_and_new_toga_android(self):
+        import threading
+        from pyforge import filepick
+
+        class Old:
+            async def intent_result(self, intent):
+                return {"resultCode": -1, "resultData": "uri-old"}
+
+        class New:
+            def start_activity(self, intent, *options, on_complete=None):
+                threading.Timer(0.01, on_complete, args=(-1, "uri-new")).start()  # another thread
+
+        class Neither:
+            pass
+
+        self.assertEqual(asyncio.run(filepick._activity_result(Old(), object())), (-1, "uri-old"))
+        self.assertEqual(asyncio.run(filepick._activity_result(New(), object())), (-1, "uri-new"))
+        with self.assertRaises(RuntimeError):
+            asyncio.run(filepick._activity_result(Neither(), object()))
 
     def test_special_access_groups(self):
         from pyforge import perms
