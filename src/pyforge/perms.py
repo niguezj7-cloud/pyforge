@@ -16,7 +16,7 @@ GROUPS = (
     ("contacts", "Contacts"),
     ("calendar", "Calendar"),
     ("phone", "Phone & call log"),
-    ("sms", "SMS"),
+    ("sms", "Send SMS"),
     ("sensors", "Body & activity sensors"),
     ("bluetooth", "Bluetooth & nearby devices"),
     ("usage", "Usage access"),
@@ -64,7 +64,7 @@ def needed(group, sdk):
         out = [P + "READ_PHONE_STATE", P + "CALL_PHONE", P + "READ_CALL_LOG", P + "WRITE_CALL_LOG"]
         return out + ([P + "READ_PHONE_NUMBERS", P + "ANSWER_PHONE_CALLS"] if sdk >= 26 else [])
     if group == "sms":
-        return [P + "SEND_SMS", P + "RECEIVE_SMS", P + "READ_SMS"]
+        return [P + "SEND_SMS"]  # READ/RECEIVE_SMS would make Play Protect block the sideloaded install
     if group == "sensors":
         return [P + "BODY_SENSORS"] + ([P + "ACTIVITY_RECOGNITION"] if sdk >= 29 else [])
     if group == "bluetooth":

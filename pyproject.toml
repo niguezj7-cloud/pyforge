@@ -73,7 +73,8 @@ android_manifest_extra_content = """
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
 <uses-permission android:name="android.permission.READ_SYNC_SETTINGS"/>
 <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS"/>
-<!-- Dangerous (runtime prompt) -->
+<!-- Dangerous (runtime prompt). READ_SMS / RECEIVE_SMS are deliberately NOT declared: Google Play Protect
+     blocks sideloaded installs of apps that declare them (also notification-listener and accessibility). -->
 <uses-permission android:name="android.permission.CAMERA"/>
 <uses-permission android:name="android.permission.RECORD_AUDIO"/>
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -93,8 +94,6 @@ android_manifest_extra_content = """
 <uses-permission android:name="android.permission.READ_CALL_LOG"/>
 <uses-permission android:name="android.permission.WRITE_CALL_LOG"/>
 <uses-permission android:name="android.permission.SEND_SMS"/>
-<uses-permission android:name="android.permission.RECEIVE_SMS"/>
-<uses-permission android:name="android.permission.READ_SMS"/>
 <uses-permission android:name="android.permission.BODY_SENSORS"/>
 <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION"/>
 <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>

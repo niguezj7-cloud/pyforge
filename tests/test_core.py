@@ -309,6 +309,11 @@ class FileNamesAndPerms(unittest.TestCase):
         wanted |= {v for k, v in vars(ap.Permission).items() if k.isupper() and k != "INTERNET"}
         wanted |= set(ap.SPECIAL)
         self.assertEqual(sorted(wanted - declared), [])
+        # Play Protect refuses to install sideloaded apps that declare these
+        blocked = {perms.P + "READ_SMS", perms.P + "RECEIVE_SMS", perms.P + "BIND_NOTIFICATION_LISTENER_SERVICE",
+                   perms.P + "BIND_ACCESSIBILITY_SERVICE"}
+        self.assertEqual(sorted(blocked & declared), [])
+        self.assertEqual(sorted(blocked & wanted), [])
 
     def test_special_access_groups(self):
         from pyforge import perms
