@@ -59,6 +59,14 @@ Open the **☰ menu** for: New file, Files, Open file…, Open folder…, Termin
   a gallery with a full-screen viewer (pinch / double-tap to zoom, save to phone, remove). The screen opens by itself when
   the first image of a run arrives. matplotlib runs on the Agg backend. Image files in Files open in the same viewer.
   For OpenCV install `opencv-python-headless` from the Pip screen.
+- **Permissions**: PyForge declares the whole Android permission catalogue in its own manifest (`android_manifest_extra_content`
+  in `pyproject.toml`), so scripts never need a manifest of their own and every request is made *as PyForge* (the Kivy preview
+  process is the same package, so it is covered too). Android only grants or lists a permission that is declared, which is why
+  PyForge now appears under *Usage access*, *Display over other apps*, *Modify system settings* and so on. Dangerous ones show the
+  system prompt; special-access ones (usage access, overlay, write settings, all files, install apps, exact alarms, Do Not Disturb,
+  battery optimisation) open their Settings screen already pointed at PyForge. `android.permissions.request_permissions([...])`
+  does both, and prints a warning in the Terminal if you ask for something the build does not declare. Menu -> Permissions lists
+  every group. A new permission needs one line in `pyproject.toml` and a rebuild (a test checks the two stay in sync).
 - **Settings**: theme (Auto/Dark/Light), editor font size, default run mode.
 
 - **Stop (■)** ends the script and everything it started: the preview server, child processes, thread pools (shut down),

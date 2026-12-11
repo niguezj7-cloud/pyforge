@@ -293,6 +293,33 @@ class FileNamesAndPerms(unittest.TestCase):
         self.assertEqual(len(perms.needed("storage", 28)), 2)
         self.assertEqual({g["granted"] for g in perms.snapshot()}, {None})  # not on Android
 
+    def test_every_requestable_permission_is_declared_in_the_manifest(self):
+        """Android refuses (and hides PyForge from Settings lists) for permissions missing from the
+        manifest, so everything PyForge can request must be declared in pyproject.toml."""
+        import re
+        import tomllib
+        from pyforge import perms
+        from android import permissions as ap
+        cfg = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+        manifest = cfg["tool"]["briefcase"]["app"]["pyforge"]["android"]["android_manifest_extra_content"]
+        declared = set(re.findall(r'uses-permission android:name="([^"]+)"', manifest))
+        wanted = {p for g, _ in perms.GROUPS for sdk in (24, 28, 29, 30, 31, 33, 34) for p in perms.needed(g, sdk)}
+        wanted |= {perms.P + n for n in perms.SPECIAL.values()}
+        wanted |= {v for k, v in vars(ap.Permission).items() if k.isupper() and k != "INTERNET"}
+        wanted |= set(ap.SPECIAL)
+        self.assertEqual(sorted(wanted - declared), [])
+
+    def test_special_access_groups(self):
+        from pyforge import perms
+        from android import permissions as ap
+        for g, name in perms.SPECIAL.items():
+            self.assertIn(g, perms.LABELS)
+            self.assertEqual(perms.needed(g, 34), [])
+            self.assertIn(perms.P + name, ap.SPECIAL)
+        self.assertEqual(ap.Permission.PACKAGE_USAGE_STATS, "android.permission.PACKAGE_USAGE_STATS")
+        self.assertEqual(perms.needed("bluetooth", 30), [])
+        self.assertEqual(len(perms.needed("bluetooth", 33)), 4)
+
 
 class Projects(unittest.TestCase):
     def setUp(self):
