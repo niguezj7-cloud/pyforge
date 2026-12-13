@@ -11,7 +11,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-from . import kivytools, paths
+from . import depscan, kivytools, paths
 
 FRAMEWORKS = ("flet", "toga", "kivy")
 MAX_FILES = 3000
@@ -31,14 +31,6 @@ GROUP_PERMS = {
     "media": [(P + "READ_MEDIA_IMAGES", {}), (P + "READ_MEDIA_VIDEO", {}), (P + "READ_MEDIA_AUDIO", {})],
 }
 FEATURES = {"camera": "android.hardware.camera", "microphone": "android.hardware.microphone"}
-
-# import name -> PyPI name where they differ
-IMPORT_TO_DIST = {"PIL": "pillow", "cv2": "opencv-python", "yaml": "pyyaml", "bs4": "beautifulsoup4",
-                  "sklearn": "scikit-learn", "dateutil": "python-dateutil", "serial": "pyserial",
-                  "dotenv": "python-dotenv", "jwt": "pyjwt", "OpenSSL": "pyopenssl"}
-# provided by the framework / PyForge compat layers, never a pip dependency
-NOT_DEPS = {"jnius", "android", "java", "toga", "toga_android", "flet", "_pyforge_bridge"}
-
 
 # ------------------------------------------------------------------ helpers
 def slugify(name):
@@ -76,37 +68,11 @@ def project_files(root):
 def detect_dependencies(files, requirements_text="", installed=()):
     """Third-party packages a project needs: from its imports, requirements.txt and PyForge's own
     Pip screen. Always a best guess; the exported pyproject.toml is meant to be edited."""
-    local = set()
-    for rel, _ in files:
-        parts = rel.split("/")
-        local.add(parts[0].rsplit(".", 1)[0])
-    mods = set()
-    for rel, p in files:
-        if not rel.endswith(".py"):
-            continue
-        try:
-            tree = ast.parse(p.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError, OSError):
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                mods.update(a.name.split(".")[0] for a in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                mods.add(node.module.split(".")[0])
-    deps = {}
-    for m in mods:
-        if m in sys.stdlib_module_names or m in local or m in NOT_DEPS:
-            continue
-        dist = IMPORT_TO_DIST.get(m) or (m.replace("_", "-") if m.startswith("flet_") else m)
-        deps[_norm(dist)] = dist
-    for line in requirements_text.splitlines():
-        line = line.split("#")[0].strip()
-        if line and not line.startswith("-"):
-            name = re.split(r"[<>=!~;\[ ]", line, maxsplit=1)[0]
-            if name:
-                deps[_norm(name)] = line
+    root = next((p.parents[len(Path(rel).parts) - 1] for rel, p in files), None)
+    deps = {depscan.norm(d): d for d in depscan.merge(
+        depscan.third_party(files), depscan.requirements_lines(requirements_text, root))}
     for name in installed:
-        deps.setdefault(_norm(name), name)
+        deps.setdefault(depscan.norm(name), name)
     for skip in ("flet", "toga", "toga-android"):
         deps.pop(skip, None)
     return [deps[k] for k in sorted(deps)]
@@ -183,7 +149,7 @@ def _manifest_block(perms):
     return "\n".join(out)
 
 
-def _toga_toml(name, slug, module, deps, perms):
+def _toga_toml(name, slug, module, deps, perms, android=()):
     lines = ["[build-system]", 'requires = ["briefcase"]', "", "[tool.briefcase]", f"project_name = {_q(name)}",
              'bundle = "dev.pyforge.export"', 'version = "0.1.0"', 'url = "https://example.com"',
              'license.file = "LICENSE"', 'author = "PyForge"', 'author_email = "you@example.com"', "",
@@ -191,7 +157,7 @@ def _toga_toml(name, slug, module, deps, perms):
              f"description = {_q(name)}", f'sources = ["src/{module}"]',
              "requires = [" + ", ".join(_q(d) for d in deps) + "]", "",
              f"[tool.briefcase.app.{slug}.android]", 'requires = ["toga-android>=0.4.8"]',
-             'android_abis = ["arm64-v8a"]']
+             'android_abis = ["arm64-v8a"]', *android]
     block = _manifest_block(perms)
     if block:
         lines += ['android_manifest_extra_content = """', block, '"""']
@@ -379,12 +345,14 @@ def build_zip(dest_dir, root, name, framework, entry, permissions=(), installed=
         for rel, p in files:
             z.write(p, src + rel)
         z.writestr(base + ".gitignore", GITIGNORE)
-        z.writestr(base + "README.md", _readme(name, framework, entry))
+        notes = "".join(f"\n**Warning:** {w}\n" for w in depscan.platform_warnings(files, framework))
+        z.writestr(base + "README.md", _readme(name, framework, entry) + notes)
         z.writestr(base + ".github/workflows/build-apk.yml", FLET_WORKFLOW if framework == "flet" else TOGA_WORKFLOW)
         if framework == "flet":
             z.writestr(base + "pyproject.toml", _flet_toml(name, slug, entry, deps, permissions))
         else:
-            z.writestr(base + "pyproject.toml", _toga_toml(name, slug, module, deps, permissions))
+            z.writestr(base + "pyproject.toml", _toga_toml(name, slug, module, deps, permissions,
+                                                             depscan.toga_android_lines(files)))
             z.writestr(base + "LICENSE", LICENSE)
             z.writestr(src + "__init__.py", "")
             z.writestr(src + "__main__.py", _toga_main(name, slug, module, entry))

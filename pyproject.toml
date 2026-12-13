@@ -25,7 +25,9 @@ requires = ["toga-android>=0.4.8"]
 # The current Android template themes the app with Material 3 (colorOnPrimary etc.) but its default
 # dependency list is empty, so aapt fails with "style attribute 'attr/colorOnPrimary' not found".
 # Material also brings in appcompat and constraintlayout.
-build_gradle_dependencies = ["com.google.android.material:material:1.12.0"]
+build_gradle_dependencies = [
+    "com.google.android.gms:play-services-ads:24.8.0",
+    "com.google.mlkit:translate:17.0.3", "com.google.mlkit:language-id:17.0.6","com.google.android.material:material:1.12.0"]
 # arm64 only keeps the APK small. Add "x86_64" to run in the emulator.
 android_abis = ["arm64-v8a"]
 # The IDE page and Flet previews are served from http://127.0.0.1 inside the WebView.
@@ -33,6 +35,8 @@ android_manifest_application_attrs_extra_content = 'android:usesCleartextTraffic
 # Second-process Activity (Kivy host spike). Its Java source is android_extra/java; the build workflow
 # copies it into the generated Gradle project. android:process makes it run in its own process.
 android_manifest_application_extra_content = """
+<!-- AdMob sample app ID: replace with your own before publishing -->
+<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>
 <!-- Notification reader: stays off until the user enables notification access -->
 <service android:name="dev.pyforge.notifications.NotificationService" android:label="PyForge notification reader" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
   <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>

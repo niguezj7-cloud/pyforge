@@ -39,6 +39,13 @@ public class NotificationService extends NotificationListenerService {
 
         String text = str(e.getCharSequence(Notification.EXTRA_BIG_TEXT));
         if (text.isEmpty()) text = str(e.getCharSequence(Notification.EXTRA_TEXT));
+        // Inbox-style notifications keep several lines apart from the preview
+        CharSequence[] lines = e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (lines != null) {
+            StringBuilder all = new StringBuilder();
+            for (CharSequence line : lines) all.append(str(line)).append('\n');
+            if (all.toString().trim().length() > text.length()) text = all.toString().trim();
+        }
         if (!title.isEmpty() || !text.isEmpty()) save(sbn.getPackageName(), title, text, time);
     }
 
