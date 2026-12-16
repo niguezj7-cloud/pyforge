@@ -187,7 +187,16 @@ def make_handler(runner, log, token):
                 return self._send(200, {"ok": True})
             if route == "project":
                 if method == "POST":
-                    name = str(self._json().get("name", ""))
+                    d = self._json()
+                    name = str(d.get("name", ""))
+                    if d.get("op") == "delete":  # a leftover copy in the workspace
+                        if name not in paths.list_projects():
+                            raise ValueError("no such project")
+                        runner.stop()
+                        if paths.root().resolve().is_relative_to((paths.workspace() / name).resolve()):
+                            paths.set_root(None)
+                        shutil.rmtree(paths.workspace() / name)
+                        return self._send(200, {"ok": True})
                     target = None
                     if name:
                         target = paths.workspace() / name
@@ -244,10 +253,9 @@ def make_handler(runner, log, token):
                 if method == "POST":
                     d = self._json()
                     kind = d.get("kind", "file")
-                    mode = d.get("mode", "copy")
-                    if kind not in ("file", "folder") or mode not in ("copy", "inplace"):
+                    if kind not in ("file", "folder"):
                         raise ValueError("bad pick request")
-                    host.pick_files(kind, mode)
+                    host.pick_files(kind)
                 return self._send(200, dict(host.pick))
             if route == "export":
                 host = getattr(runner, "host", None)

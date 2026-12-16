@@ -56,22 +56,22 @@ class PyForge(toga.App):
         self.main_window.content = self.web
 
     # ---- open file/folder picker (polled by the page: the WebView may be paused while the picker is up)
-    def pick_files(self, kind="file", mode="copy"):
+    def pick_files(self, kind="file"):
         if self.pick["pending"]:
             return
         self.pick = {"pending": True, "files": [], "error": None}
-        asyncio.run_coroutine_threadsafe(self._pick(kind, mode), self.loop)
+        asyncio.run_coroutine_threadsafe(self._pick(kind), self.loop)
 
-    async def _pick(self, kind, mode):
+    async def _pick(self, kind):
         try:
-            new_root, names = await filepick.pick(self, kind, mode)
+            new_root, names = await filepick.pick(self, kind)
             if new_root is not None:
                 # leave the old project cleanly: stop its script before the root changes
                 await asyncio.get_running_loop().run_in_executor(procs.EXECUTOR, self.runner.stop)
                 paths.set_root(new_root)
-                self.log.info(f"[open] project: {new_root}" + (" (run in place)" if mode == "inplace" else ""))
+                self.log.info(f"[open] project: {new_root}")
             if names:
-                self.log.info("[open] added " + ", ".join(names))
+                self.log.info("[open] " + ", ".join(names))
             self.pick = {"pending": False, "files": names, "error": None, "switched": new_root is not None}
         except Exception as e:  # noqa
             self.log.info(f"[open] {type(e).__name__}: {e}")

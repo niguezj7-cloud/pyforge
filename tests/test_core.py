@@ -410,6 +410,11 @@ class Projects(unittest.TestCase):
         self.assertEqual(filepick.docid_to_path("primary:"), "/storage/emulated/0")
         with self.assertRaises(ValueError):
             filepick.docid_to_path("primary:../../data")
+        self.assertEqual(filepick.downloads_to_path("downloads"), "/storage/emulated/0/Download")
+        self.assertEqual(filepick.downloads_to_path("raw:/storage/emulated/0/Download/p"), "/storage/emulated/0/Download/p")
+        for bad in ("msf:12", "raw:/data/x", "raw:/storage/../data"):
+            with self.assertRaises(ValueError):
+                filepick.downloads_to_path(bad)
 
 
 class ProjectApi(unittest.TestCase):
@@ -439,6 +444,11 @@ class ProjectApi(unittest.TestCase):
                 call("/api/project", "POST", json.dumps({"name": "nope"}).encode())
             call("/api/new", "POST", json.dumps({"name": "sub/deeper/n.py"}).encode())
             self.assertIn("sub/deeper/n.py", call("/api/files"))
+            with self.assertRaises(urllib.error.HTTPError):
+                call("/api/project", "POST", json.dumps({"op": "delete", "name": ".."}).encode())
+            call("/api/project", "POST", json.dumps({"op": "delete", "name": "demo"}).encode())
+            self.assertFalse((paths.workspace() / "demo").exists())
+            self.assertEqual(paths.root(), paths.workspace())
         finally:
             httpd.shutdown()
             paths.set_root(None)

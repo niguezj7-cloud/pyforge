@@ -63,7 +63,7 @@ def project_info():
 
 
 def list_projects():
-    """Folders copied into the workspace."""
+    """Folders inside the workspace (including copies made by older versions)."""
     try:
         return sorted(p.name for p in workspace().iterdir() if p.is_dir() and not p.name.startswith("."))
     except OSError:

@@ -511,7 +511,7 @@ def generate(root, options):
     o = clean_options(root, options)
     if not os.access(root, os.W_OK):
         raise ValueError("PyForge can't write to this folder. Allow Storage in Packages -> Android "
-                         "permissions, or open it with 'Copy to workspace'.")
+                         "permissions, then try again.")
     report = {"written": [], "kept": [], "warnings": [], "framework": o["framework"], "app_id": o["app_id"]}
     fw = o["framework"]
     existing_cfg = (root / "pyproject.toml").exists() and MARK not in _read(root / "pyproject.toml")[:300]

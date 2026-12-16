@@ -112,7 +112,7 @@ iframe{flex:1;border:0;background:#fff;width:100%}#ph{padding:20px;color:var(--d
   <div class="pad" id="pip-wanted" hidden><div class="card"><h4>Wanted packages</h4><div id="want-list"></div><div class="tag" style="margin-top:8px">Packages no source had. Run the <b>Build wheels</b> workflow on GitHub with this list; once it has published them to your wheels repo, installing them here works.</div></div>
     <div class="card"><h4>List to build</h4><textarea id="want-text" readonly rows="5" style="width:100%;box-sizing:border-box;background:var(--term);color:var(--termfg);border:0;border-radius:6px;padding:8px;font:12px/1.4 ui-monospace,monospace"></textarea><div style="display:flex;gap:8px;margin-top:8px"><button class="btn fill" id="want-copy">Copy</button><button class="btn" id="want-clear" style="border:1px solid var(--line)">Clear list</button></div></div></div></section>
 <section id="s-output"><div class="pad"><div id="vgrid"></div><div class="empty" id="vempty">Nothing here yet.<br><br>Plots from <b>plt.show()</b>, windows from <b>cv2.imshow()</b> and <b>Image.show()</b> appear here while a script runs.<br><br>Image files in Files open here too.</div></div></section>
-<section id="s-files"><div class="chips"><button class="chip" id="projchip"></button><button class="chip" id="modechip"></button></div>
+<section id="s-files"><div class="chips"><button class="chip" id="projchip"></button></div>
   <div id="tree"></div><div id="filefoot"><button class="btn" id="open">Open file…</button><button class="btn" id="openDir">Open folder…</button></div></section>
 <section id="s-perms"><div class="pad"><div class="card"><h4>Android permissions</h4><div id="perm-list"></div><div style="margin-top:10px"><button id="perm-all" class="btn fill">Allow all</button></div>
   <div class="tag" style="margin-top:8px">Scripts can use these only after you allow them here. Storage opens the system “All files access” screen.</div></div></div></section>
@@ -162,7 +162,7 @@ const api=(p,o={})=>fetch('/api/'+p,o).then(async r=>{const t=await r.text();if(
 const post=(p,b)=>api(p,{method:'POST',body:JSON.stringify(b||{})});
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 let cur=null,tabs=[],dirty=false,saveT=null,logPos=0,logLines=[],partial='',lastUrl=null,screen='editor',st={},settings={theme:'dark',fontSize:14,mode:'console'},
- vis=[],visVer=-1,autoOpened=false,wasRunning=false,viewing=null,MAIN=['editor','preview','terminal'],lastMain='editor',unreadTerm=false,pickMode='copy',collapsed=new Set(),tree=[],projects={},history=[],hIdx=0,renderKey='',mq=matchMedia('(prefers-color-scheme: dark)');
+ vis=[],visVer=-1,autoOpened=false,wasRunning=false,viewing=null,MAIN=['editor','preview','terminal'],lastMain='editor',unreadTerm=false,collapsed=new Set(),tree=[],projects={},history=[],hIdx=0,renderKey='',mq=matchMedia('(prefers-color-scheme: dark)');
 const MODES={console:'Python console',flet:'Flet preview',toga:'Toga preview',web:'Web app (Flask/Django)',kivy:'Kivy preview'};
 
 /* ---------- dialogs & toast ---------- */
@@ -279,8 +279,8 @@ $('#term').onclick=()=>{if(!getSelection().toString())$('#tin').focus()};
 
 /* ---------- files ---------- */
 async function loadTree(){try{[tree,projects]=await Promise.all([api('tree'),api('project')])}catch(e){toast(e.message);return}
- $('#projchip').innerHTML=ic(projects.inplace?'folderopen':'folder')+'<span>'+esc(projects.name)+(projects.inplace?' (in place)':'')+' ▾</span>';
- $('#modechip').textContent=pickMode==='copy'?'Open: copy to workspace':'Open: run in place';$('#dproj').textContent=projects.name;renderTree()}
+ $('#projchip').innerHTML=ic(projects.inplace?'folderopen':'folder')+'<span>'+esc(projects.name)+' ▾</span>';
+ $('#dproj').textContent=projects.name;renderTree()}
 function renderTree(){const box=$('#tree');const rows=tree.filter(e=>{const p=e.path.split('/');for(let i=1;i<p.length;i++)if(collapsed.has(p.slice(0,i).join('/')))return false;return true});
  box.innerHTML=rows.length?rows.map(e=>{const p=e.path.split('/'),name=p[p.length-1],icon=e.dir?(collapsed.has(e.path)?'folder':'folderopen'):isImg(name)?'image':'file';
   return `<div class="trow${e.dir?' dir':''}${e.path===cur?' cur':''}" data-p="${esc(e.path)}" data-d="${e.dir?1:0}" style="padding-left:${12+(p.length-1)*20}px">${ic(icon)}<span class="nm">${esc(name)}</span><button class="ib sm" data-m="1">${ic('more')}</button></div>`}).join(''):
@@ -294,12 +294,16 @@ async function fsOp(body,after){try{await post('fs',body);after&&after();await l
 async function newFile(){const t=(await api('templates'));const r=await askText('New file','','name.py or folder/name.py',[{label:'Empty file',value:''}].concat(t.map(x=>({label:x,value:x}))));
  if(!r||!r.text)return;let n=r.text;if(!n.split('/').pop().includes('.'))n+='.py';try{await post('new',{name:n,template:r.select});await loadTree();await openFile(n)}catch(e){toast(e.message)}}
 async function newFolder(){const r=await askText('New folder','','folder name');if(r&&r.text)fsOp({op:'mkdir',name:r.text})}
-$('#projchip').onclick=async()=>{const items=[{label:'Workspace',value:''}].concat((projects.projects||[]).map(n=>({label:n,value:n})));const v=await choose('Switch project',items);if(v===null)return;
+$('#projchip').onclick=async()=>{const items=[{label:'Workspace',value:''}].concat((projects.projects||[]).map(n=>({label:n,value:n})));if((projects.projects||[]).length)items.push({label:'Delete an old copy…',value:'/del'});const v=await choose('Switch project',items);if(v===null)return;
+ if(v==='/del')return deleteCopy();
  await save();cur=null;tabs=[];try{await post('project',{name:v})}catch(e){toast(e.message)}await showProject()};
-$('#modechip').onclick=()=>{pickMode=pickMode==='copy'?'inplace':'copy';toast(pickMode==='copy'?'Opened items are copied into the workspace':'Opened items run from their real folder (needs Storage allowed)');loadTree()};
+async function deleteCopy(){const n=await choose('Delete which copy?',projects.projects.map(n=>({label:n,value:n})));
+ if(n===null||!await confirmBox('Delete '+n+'?','This removes the copy in the workspace and everything in it. Files elsewhere on your phone are not touched.'))return;
+ const open=projects.current===n;if(open){await save();cur=null;tabs=[];dirty=false}
+ try{await post('project',{op:'delete',name:n})}catch(e){toast(e.message)}open?await showProject():await loadTree()}
 async function showProject(prefer){await loadTree();const f=tree.filter(e=>!e.dir).map(e=>e.path);const n=(prefer&&f.includes(prefer)&&prefer)||(f.includes('main.py')?'main.py':f.find(x=>/\.py$/.test(x))||f[0]);
  if(n)await openFile(n);else{cur=null;src.value='';dirty=false;paint();renderBar();renderTabs()}}
-async function pickFrom(kind){await save();const prev=cur;try{let s=await post('pick',{kind,mode:pickMode});toast('Choose in the system picker…');while(s.pending){await new Promise(r=>setTimeout(r,500));s=await api('pick')}
+async function pickFrom(kind){await save();const prev=cur;try{let s=await post('pick',{kind});toast('Choose in the system picker…');while(s.pending){await new Promise(r=>setTimeout(r,500));s=await api('pick')}
   if(s.error)throw new Error(s.error);
   if(s.switched||s.files.length){if(s.switched){tabs=[];cur=null}await showProject(s.files.find(n=>/\.py$/.test(n))||s.files[0]);go('editor')}}catch(e){toast(e.message);logLines.push('[open] '+e.message)}}
 $('#open').onclick=()=>pickFrom('file');$('#openDir').onclick=()=>pickFrom('folder');
